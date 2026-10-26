@@ -6,51 +6,56 @@ import nosnoc
 from dataclasses import dataclass, field
 
 
-def build_reference_trajectory(N, nx, x_center=0.0, ellipse_center_z=1.0,
-                                ellipse_a=1.0, ellipse_b=0.25,
-                                climb_frac=0.2, land_frac=0.2):
+def build_reference_trajectory(
+    N,
+    nx,
+    start=None,
+    end=None,
+    arc_height=None,
+):
     """
-    Reference trajectory for the drone-on-a-cable example: climb straight up, 
-    trace one loop of an ellipse, then descend straight back down.
+    Reference trajectory: a single upward arc in the (p_x, p_z) plane.
+
+    Default is a semicircle from ``(2, 0)`` to ``(-2, 0)`` through ``(0, arc_height)``,
+    with pitch held at 0. ``arc_height`` defaults to half the horizontal span (radius 2 →
+    apex at z = 2).
     """
+    if start is None:
+        start = np.array([2.0, 0.0, 0.0])
+    if end is None:
+        end = np.array([-2.0, 0.0, 0.0])
+    start = np.asarray(start, dtype=float).reshape(-1)
+    end = np.asarray(end, dtype=float).reshape(-1)
+
     x_ref = np.zeros((N + 1, nx))
 
-    N_climb = max(1, int(climb_frac * N))
-    N_land = max(1, int(land_frac * N))
-    N_ellipse = N - N_climb - N_land
-    if N_ellipse < 1:
-        raise ValueError("Horizon too short for climb + ellipse + land phases.")
-
-    z_bottom = ellipse_center_z - ellipse_b
+    # Circular arc in the xz-plane centered on the midpoint of start/end (on the ground).
+    # Angle runs from 0 (start) to pi (end); apex at angle = pi/2.
+    mid_x = 0.5 * (start[0] + end[0])
+    radius = 0.5 * abs(end[0] - start[0])
+    if radius <= 0.0:
+        raise ValueError("start and end must have different p_x for an arc.")
+    if arc_height is None:
+        arc_height = radius
+    # Scale vertical radius so the apex height is `arc_height` (horizontal radius unchanged).
+    radius_z = float(arc_height)
 
     def ease(s):
-        """Smooth (cosine) 0 -> 1 easing, avoids a velocity jump at the start/end of a phase."""
+        """Smooth (cosine) 0 -> 1 easing along the arc parameter."""
         return (1.0 - np.cos(np.pi * np.clip(s, 0.0, 1.0))) / 2.0
 
-    # Phase 1: climb straight up (p_x constant, p_z eased 0 -> z_bottom).
-    for k in range(N_climb + 1):
-        s = k / N_climb
-        x_ref[k, 0] = x_center
-        x_ref[k, 1] = ease(s) * z_bottom
+    for k in range(N + 1):
+        s = ease(k / N) if N > 0 else 0.0
+        angle = np.pi * s  # 0 -> pi
+        # From +x toward -x through +z (counter-clockwise from the positive x-axis).
+        x_ref[k, 0] = mid_x + radius * np.cos(angle)
+        x_ref[k, 1] = radius_z * np.sin(angle)
+        if nx > 2:
+            x_ref[k, 2] = 0.0  # pitch reference
 
-    # Phase 2: one full ellipse loop, starting/ending at the bottom (angle = -pi/2) so it
-    # connects seamlessly to the end of the climb.
-    for i in range(1, N_ellipse + 1):
-        k = N_climb + i
-        s = i / N_ellipse
-        angle = -np.pi / 2 + 2.0 * np.pi * s
-        x_ref[k, 0] = x_center + ellipse_a * np.cos(angle)
-        x_ref[k, 1] = ellipse_center_z + ellipse_b * np.sin(angle)
-
-    # Phase 3: descend straight back down (p_x constant, p_z eased z_bottom -> 0), the mirror
-    # image of the climb.
-    for i in range(1, N_land + 1):
-        k = N_climb + N_ellipse + i
-        if k > N:
-            break
-        s = i / N_land
-        x_ref[k, 0] = x_center
-        x_ref[k, 1] = (1.0 - ease(s)) * z_bottom
+    # Snap endpoints exactly (easing / float noise).
+    x_ref[0, : min(nx, start.size)] = start[: min(nx, start.size)]
+    x_ref[-1, : min(nx, end.size)] = end[: min(nx, end.size)]
 
     return x_ref
 
@@ -66,8 +71,8 @@ class DroneCableConfig:
     d: float = 0.2                     # distance from the center of mass to each rotor
     gravity: float = 9.81
 
-    # cable_length: float = 1.2          # length of the cable tethering the drone to the ground
-    # cable_origin: np.ndarray = field(default_factory=lambda: np.array([0.0, 0.0]))
+    cable_length: float = 6          # length of the cable tethering the drone to the ground
+    cable_origin: np.ndarray = field(default_factory=lambda: np.array([0.0, 0.0]))
 
 @dataclass
 class DroneCableOCPConfig:
@@ -89,7 +94,8 @@ class DroneCableOCPConfig:
     Q_terminal: np.ndarray = field(default_factory=lambda: np.diag([1.0, 1.0, 1.0]))
     R: np.ndarray = field(default_factory=lambda: np.diag([0.01, 0.01]))
 
-    x_init: np.ndarray = field(default_factory=lambda: np.array([0.0, 0.0, 0.0]))
+    x_init: np.ndarray = field(default_factory=lambda: np.array([2.0, 0.0, 0.0]))
+    x_final: np.ndarray = field(default_factory=lambda: np.array([-2.0, 0.0, 0.0]))
     v_init: np.ndarray = field(default_factory=lambda: np.array([0.0, 0.0, 0.0]))
     u_init: np.ndarray = field(default_factory=lambda: np.array([0.0, 0.0]))
 
@@ -128,7 +134,7 @@ def build_drone_cable_model(cfg: DroneCableConfig, ocp_cfg: DroneCableOCPConfig,
     v = ca.SX.sym("v", nx)   # (v_x, v_z, v_pitch)
     x = ca.vertcat(q, v)
     u = ca.SX.sym("u", nu)   # (f_left, f_right)
-    
+
     pitch = q[2]
     f_left, f_right = u[0], u[1]
 
@@ -147,7 +153,7 @@ def build_drone_cable_model(cfg: DroneCableConfig, ocp_cfg: DroneCableOCPConfig,
     )
 
     # ------------------------------------------------------------------ contact gap functions
-    # f_c_ground = q[1]  # p_z >= 0
+    f_c_ground = q[1]  # p_z >= 0
 
     # diff = q[0:2] - ca.DM(cfg.cable_origin)
     # dist = ca.sqrt(ca.dot(diff, diff) + 1e-12)  # regularized distance
@@ -177,7 +183,7 @@ def build_drone_cable_model(cfg: DroneCableConfig, ocp_cfg: DroneCableOCPConfig,
         x0=x0,
         M=M,
         f_v=f_v,
-        f_c=None,
+        f_c=f_c_ground,
         e=ocp_cfg.restitution,
         mu=0.0,  # frictionless contacts
         p_time_var=x_ref, p_time_var_val=np.zeros(nx),   # overwritten per stage before solving

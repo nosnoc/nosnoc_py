@@ -1,19 +1,28 @@
 """
 Plotting helpers for the tethered-drone OCP result.
 
-Three figures, each labeled and self-contained:
-  1. XZ path: the flown trajectory vs. the reference, the ground line and the cable's reach
-     (dashed circle of radius `cable_length` around the cable origin).
+Figures:
+  1. XZ path: the flown trajectory vs. the reference and the ground line.
+     # (cable reach: dashed circle of radius `cable_length` around the cable origin — disabled)
   2. Rotor thrusts (f_left, f_right) over time, with the [0, max_thrust] bounds marked.
-  3. Contact diagnostics: gap functions (p_z for the ground, cable_length - dist for the cable)
-     and the corresponding contact forces (lambda_normal), which should only be nonzero exactly
-     where the matching gap is (numerically) zero -- the complementarity condition
-     0 <= lambda_normal _|_ f_c(q) >= 0 made visible.
+  3. Contact diagnostics: ground gap (p_z) and contact force (lambda_normal).
+     # (cable gap / tension subplot — disabled)
+     Complementarity: 0 <= lambda_normal _|_ f_c(q) >= 0.
+  4. Flight GIF: planar drone (body + rotors) flying the solved trajectory.
 """
 import numpy as np
 import matplotlib.pyplot as plt
+from matplotlib.animation import FuncAnimation, PillowWriter
 
 from drone_cable_model import DroneCableConfig
+
+
+def _drone_body_xz(px, pz, pitch, d):
+    """World (p_x, p_z) of left/right rotor tips for a planar drone of half-span ``d``."""
+    c, s = np.cos(pitch), np.sin(pitch)
+    left = np.array([px - d * c, pz - d * s])
+    right = np.array([px + d * c, pz + d * s])
+    return left, right
 
 
 def _lambda_time_grid(solver):
@@ -44,22 +53,23 @@ def plot_xz_path(solver, x_ref_full, cfg: DroneCableConfig, save_path=None):
 
     ax.axhline(0.0, color="saddlebrown", linewidth=2, label="Ground")
 
-    # Cable reach (the drone's position is constrained to this disk).
-    theta = np.linspace(0, 2 * np.pi, 200)
-    cx, cy = cfg.cable_origin
-    ax.plot(cx + cfg.cable_length * np.cos(theta), cy + cfg.cable_length * np.sin(theta),
-             ":", color="gray", label="Cable reach")
-    ax.plot(cx, cy, "s", color="gray", label="Cable anchor")
+    # # Cable reach (the drone's position is constrained to this disk).
+    # theta = np.linspace(0, 2 * np.pi, 200)
+    # cx, cy = cfg.cable_origin
+    # ax.plot(cx + cfg.cable_length * np.cos(theta), cy + cfg.cable_length * np.sin(theta),
+    #          ":", color="gray", label="Cable reach")
+    # ax.plot(cx, cy, "s", color="gray", label="Cable anchor")
 
     x_span = np.concatenate([x_ref_full[:, 0], x_res[:, 0]])
     z_span = np.concatenate([x_ref_full[:, 1], x_res[:, 1]])
     pad = 0.3
     ax.set_xlim(x_span.min() - pad, x_span.max() + pad)
-    ax.set_ylim(-0.2, max(z_span.max(), cy + cfg.cable_length) + pad)
+    # ax.set_ylim(-0.2, max(z_span.max(), cy + cfg.cable_length) + pad)
+    ax.set_ylim(-0.2, z_span.max() + pad)
     ax.set_aspect("equal", adjustable="box")
     ax.set_xlabel("$p_x$ [m]")
     ax.set_ylabel("$p_z$ [m]")
-    ax.set_title("Tethered-drone flight path: climb, ellipse loop, descend")
+    ax.set_title("Drone flight path")
     ax.legend(loc="upper right", fontsize=8)
     ax.grid(alpha=0.3)
     fig.tight_layout()
@@ -95,19 +105,22 @@ def plot_contacts(solver, cfg: DroneCableConfig, save_path=None):
     x_full = solver.get_full("x")
 
     ground_gap = x_full[:, 1]
-    diff = x_full[:, 0:2] - cfg.cable_origin
-    cable_gap = cfg.cable_length - np.hypot(diff[:, 0], diff[:, 1])
+    # diff = x_full[:, 0:2] - cfg.cable_origin
+    # cable_gap = cfg.cable_length - np.hypot(diff[:, 0], diff[:, 1])
 
     t_lambda = _lambda_time_grid(solver)
-    lambda_normal = solver.get_full("lambda_normal")  # columns: [ground, cable]
+    lambda_normal = solver.get_full("lambda_normal")  # columns: [ground]  # , cable]
+    lambda_ground = lambda_normal[:, 0] if np.ndim(lambda_normal) > 1 else lambda_normal
 
-    fig, axes = plt.subplots(2, 1, figsize=(7, 7), sharex=True)
+    # fig, axes = plt.subplots(2, 1, figsize=(7, 7), sharex=True)
+    fig, ax = plt.subplots(1, 1, figsize=(7, 4))
 
-    ax = axes[0]
+    # ax = axes[0]
     ax.plot(t_full, ground_gap, color="tab:brown", label="Ground gap $p_z$")
     ax_r = ax.twinx()
-    ax_r.plot(t_lambda, lambda_normal[:, 0], ".", color="tab:red", markersize=3,
+    ax_r.plot(t_lambda, lambda_ground, ".", color="tab:red", markersize=3,
               label=r"Ground force $\lambda_{\mathrm{ground}}$")
+    ax.set_xlabel("$t$ [s]")
     ax.set_ylabel("Gap [m]", color="tab:brown")
     ax_r.set_ylabel("Contact force [N]", color="tab:red")
     ax.set_title("Ground contact: gap vs. contact force")
@@ -117,23 +130,86 @@ def plot_contacts(solver, cfg: DroneCableConfig, save_path=None):
     ax.legend(lines + lines_r, labels + labels_r, loc="upper right", fontsize=8)
     ax.grid(alpha=0.3)
 
-    ax = axes[1]
-    ax.plot(t_full, cable_gap, color="tab:gray", label="Cable gap (cable_length - dist)")
-    ax_r = ax.twinx()
-    ax_r.plot(t_lambda, lambda_normal[:, 1], ".", color="tab:purple", markersize=3,
-              label=r"Cable tension $\lambda_{\mathrm{cable}}$")
-    ax.set_xlabel("$t$ [s]")
-    ax.set_ylabel("Gap [m]", color="tab:gray")
-    ax_r.set_ylabel("Contact force [N]", color="tab:purple")
-    ax.set_title("Cable contact: gap vs. contact force")
-    ax.axhline(0.0, color="k", linewidth=0.5)
-    lines, labels = ax.get_legend_handles_labels()
-    lines_r, labels_r = ax_r.get_legend_handles_labels()
-    ax.legend(lines + lines_r, labels + labels_r, loc="upper right", fontsize=8)
-    ax.grid(alpha=0.3)
+    # ax = axes[1]
+    # ax.plot(t_full, cable_gap, color="tab:gray", label="Cable gap (cable_length - dist)")
+    # ax_r = ax.twinx()
+    # ax_r.plot(t_lambda, lambda_normal[:, 1], ".", color="tab:purple", markersize=3,
+    #           label=r"Cable tension $\lambda_{\mathrm{cable}}$")
+    # ax.set_xlabel("$t$ [s]")
+    # ax.set_ylabel("Gap [m]", color="tab:gray")
+    # ax_r.set_ylabel("Contact force [N]", color="tab:purple")
+    # ax.set_title("Cable contact: gap vs. contact force")
+    # ax.axhline(0.0, color="k", linewidth=0.5)
+    # lines, labels = ax.get_legend_handles_labels()
+    # lines_r, labels_r = ax_r.get_legend_handles_labels()
+    # ax.legend(lines + lines_r, labels + labels_r, loc="upper right", fontsize=8)
+    # ax.grid(alpha=0.3)
 
     fig.tight_layout()
     if save_path:
         fig.savefig(save_path, dpi=150)
         print(f"Saved {save_path}")
     return fig
+
+
+def animate_flight(solver, x_ref_full, cfg: DroneCableConfig, save_path=None,
+                   fps=20, show=False):
+    """
+    Animate the planar drone flying the solved trajectory in the (p_x, p_z) plane.
+
+    The drone is drawn as a body bar between the two rotors, oriented by pitch.
+    Saves a GIF when ``save_path`` is set (Pillow writer).
+    """
+    x_res = np.asarray(solver.get("x"), dtype=float)
+    t = np.asarray(solver.get_time_grid(), dtype=float)
+    n_frames = x_res.shape[0]
+    if n_frames < 2:
+        raise ValueError("Need at least two states to animate.")
+
+    px, pz, pitch = x_res[:, 0], x_res[:, 1], x_res[:, 2]
+    d = float(cfg.d)
+
+    x_span = np.concatenate([x_ref_full[:, 0], px])
+    z_span = np.concatenate([x_ref_full[:, 1], pz])
+    pad = max(0.4, 2.0 * d)
+
+    fig, ax = plt.subplots(figsize=(7, 5))
+    ax.plot(x_ref_full[:, 0], x_ref_full[:, 1], "--", color="tab:purple",
+            alpha=0.7, label="Reference")
+    ax.axhline(0.0, color="saddlebrown", linewidth=2, label="Ground")
+    (trail,) = ax.plot([], [], "-", color="tab:blue", alpha=0.35, lw=1.5, label="Trail")
+    (body,) = ax.plot([], [], "-", color="tab:blue", lw=3, solid_capstyle="round")
+    (rotors,) = ax.plot([], [], "o", color="tab:orange", markersize=8, label="Rotors")
+    (com,) = ax.plot([], [], "o", color="black", markersize=5, zorder=5)
+    time_txt = ax.text(0.02, 0.98, "", transform=ax.transAxes, va="top", fontsize=9)
+
+    ax.set_xlim(x_span.min() - pad, x_span.max() + pad)
+    ax.set_ylim(-0.2, z_span.max() + pad)
+    ax.set_aspect("equal", adjustable="box")
+    ax.set_xlabel("$p_x$ [m]")
+    ax.set_ylabel("$p_z$ [m]")
+    ax.set_title("Drone flight")
+    ax.legend(loc="upper right", fontsize=8)
+    ax.grid(alpha=0.3)
+    fig.tight_layout()
+
+    def update(frame):
+        left, right = _drone_body_xz(px[frame], pz[frame], pitch[frame], d)
+        body.set_data([left[0], right[0]], [left[1], right[1]])
+        rotors.set_data([left[0], right[0]], [left[1], right[1]])
+        com.set_data([px[frame]], [pz[frame]])
+        trail.set_data(px[: frame + 1], pz[: frame + 1])
+        time_txt.set_text(f"$t$ = {t[frame]:.2f} s")
+        return body, rotors, com, trail, time_txt
+
+    # Match wall-clock pacing to the OCP time grid when possible.
+    dt = float(np.median(np.diff(t))) if n_frames > 1 else 1.0 / fps
+    interval_ms = 1000.0 * dt
+    anim = FuncAnimation(fig, update, frames=n_frames, interval=interval_ms, blit=False)
+
+    if save_path is not None:
+        anim.save(save_path, writer=PillowWriter(fps=max(1, int(round(1.0 / dt)))))
+        print(f"Saved {save_path}")
+    if show:
+        plt.show()
+    return anim

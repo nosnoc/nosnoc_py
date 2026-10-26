@@ -62,10 +62,10 @@ def solve_drone_cable_ocp(cfg: DroneCableConfig = None, ocp_cfg: DroneCableOCPCo
     # tracked against row k (row 0 is the fixed initial state), and the terminal cost tracks the
     # very last row.
     x_ref_full = build_reference_trajectory(
-        ocp_cfg.N_stages, cfg.nx,
-        ellipse_center_z=ocp_cfg.ellipse_center_z, ellipse_a=ocp_cfg.ellipse_a,
-        ellipse_b=ocp_cfg.ellipse_b, climb_frac=ocp_cfg.climb_frac, land_frac=ocp_cfg.land_frac,
-    )
+        ocp_cfg.N_stages, cfg.nx, 
+        start=ocp_cfg.x_init, end=ocp_cfg.x_final,
+        arc_height=4,
+        )
 
     # returns a nosnoc.model.Cls
     model = build_drone_cable_model(cfg, ocp_cfg, x_ref_T_val=x_ref_full[-1, :])

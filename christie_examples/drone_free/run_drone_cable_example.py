@@ -28,8 +28,8 @@ def print_summary(solver, x_ref_full, cfg: DroneCableConfig, ocp_cfg: DroneCable
     objective = float(np.asarray(solver.get_objective()).item())
 
     ground_gap = x_res[:, 1]
-    diff = x_res[:, 0:2] - cfg.cable_origin
-    cable_gap = cfg.cable_length - np.hypot(diff[:, 0], diff[:, 1])
+    # diff = x_res[:, 0:2] - cfg.cable_origin
+    # cable_gap = cfg.cable_length - np.hypot(diff[:, 0], diff[:, 1])
     final_err = np.abs(x_res[-1, :3] - x_ref_full[-1, :])
 
     print("=" * 70)
@@ -41,7 +41,7 @@ def print_summary(solver, x_ref_full, cfg: DroneCableConfig, ocp_cfg: DroneCable
     print("-" * 70)
     print("Feasibility checks (both should hold to solver tolerance):")
     print(f"  min ground gap  (p_z >= 0):                    {ground_gap.min(): .3e} m")
-    print(f"  min cable gap   (cable_length - dist >= 0):    {cable_gap.min(): .3e} m")
+    # print(f"  min cable gap   (cable_length - dist >= 0):    {cable_gap.min(): .3e} m")
     print(f"  rotor thrust range within [0, {ocp_cfg.max_thrust:.1f}] N:        "
           f"[{u_res.min():.3f}, {u_res.max():.3f}] N")
     print("-" * 70)
@@ -64,6 +64,11 @@ def main():
     plots.plot_xz_path(solver, x_ref_full, cfg, save_path=os.path.join(results_path, "xz_path.png"))
     plots.plot_thrusts(solver, cfg, ocp_cfg.max_thrust, save_path=os.path.join(results_path, "thrusts.png"))
     plots.plot_contacts(solver, cfg, save_path=os.path.join(results_path, "contacts.png"))
+    plots.animate_flight(
+        solver, x_ref_full, cfg,
+        save_path=os.path.join(results_path, "drone_flight.gif"),
+        show=False,
+    )
 
     plt.show()
 
