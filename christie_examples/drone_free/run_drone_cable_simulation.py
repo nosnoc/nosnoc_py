@@ -23,72 +23,45 @@ import sys
 import numpy as np
 import matplotlib.pyplot as plt
 
+from pathlib import Path
+
 local_path = os.path.dirname(os.path.realpath(__file__))
 sys.path.append(local_path)
 results_path = os.path.join(local_path, "results")
 os.makedirs(results_path, exist_ok=True)
 
+LOCAL_PATH = Path(__file__).resolve().parent
+RESULTS_PATH = LOCAL_PATH / "results"
+DEFAULT_SOLUTION_PATH = RESULTS_PATH / "drone_ocp_solution.npz"
+
+
 import nosnoc
 
 from drone_cable_model import DroneCableConfig, DroneCableOCPConfig, build_drone_cable_model
 from drone_cable_ocp import solve_drone_cable_ocp
-
-# Sub-steps per OCP control interval used for the finer re-simulation. The OCP itself used 2
-# finite elements per interval; this should be at least that, ideally a good deal more.
-M = 4
-
-
-def simulate_ocp_result(cfg: DroneCableConfig, ocp_cfg: DroneCableOCPConfig, solver, M: int = M):
-    """
-    Re-simulate the OCP's own optimal control sequence with nosnoc's Integrator, at a finer,
-    independent time grid, as a validation check.
-
-    Returns `(t_sim, x_sim)`, the simulated time grid and state trajectory.
-    """
-    u_ocp = solver.get("u")
-    x0 = np.concatenate([ocp_cfg.x_init, ocp_cfg.v_init])
-
-    # Same physics as the OCP
-    model_sim = build_drone_cable_model(cfg, ocp_cfg, x_ref_T_val=np.zeros(cfg.nx))
-
-    opts_sim = nosnoc.Options(
-        N_stages=1,            # the Integrator always advances one control interval at a time
-        N_finite_elements=M,   # sub-steps per interval -- the "how fine" knob
-        T=1.0,                 # placeholder; overwritten by integrator_opts below
-        use_fesd=False,        # fixed step size
-        no_initial_impacts=True,
-        print_level=0,
-    )
-    solver_opts_sim = nosnoc.mpccsol.plugins.reg_homotopy.RegHomotopyOptions()
-    solver_opts_sim.complementarity_tol = ocp_cfg.complementarity_tol
-    solver_opts_sim.N_homotopy = ocp_cfg.N_homotopy
-
-    integrator_opts = nosnoc.FESDIntegratorOptions(
-        N_sim=ocp_cfg.N_stages,                                # one simulate-step per OCP interval
-        T_sim=ocp_cfg.N_stages * ocp_cfg.sampling_time,        # same total horizon as the OCP
-        solver_opts=solver_opts_sim,
-        print_level=0,
-    )
-    integrator = nosnoc.Integrator(model_sim, opts_sim, integrator_opts)
-
-    t_sim, x_sim, _, _ = integrator.simulate(x0, u=u_ocp)
-    return t_sim, x_sim
-
+from drone_cable_ocp import simulate_drone_cable_ocp
+from drone_cable_solution import load_solution
 
 def main():
     cfg = DroneCableConfig()
     ocp_cfg = DroneCableOCPConfig()
 
-    solver, x_ref_full, _stats = solve_drone_cable_ocp(cfg, ocp_cfg)
-    x_ocp = solver.get("x")
-    t_ocp = solver.get_time_grid()
+    # solver, x_ref_full, _stats = solve_drone_cable_ocp(cfg, ocp_cfg)
+    # x_ocp = solver.get("x")
+    # t_ocp = solver.get_time_grid()
 
-    t_sim, x_sim = simulate_ocp_result(cfg, ocp_cfg, solver, M=M)
+    loaded_solution = load_solution(DEFAULT_SOLUTION_PATH)
+    x_ocp = np.asarray(loaded_solution["x"], dtype=float)
+    t_ocp = np.asarray(loaded_solution["t"], dtype=float)
+    # u_ocp = np.asarray(loaded_solution["u"], dtype=float)
+
+    # t_sim, x_sim = simulate_ocp_result(cfg, ocp_cfg, solver, M=M)
+    t_sim, x_sim = simulate_drone_cable_ocp(DEFAULT_SOLUTION_PATH, cfg, ocp_cfg)
     
     final_err = np.abs(x_ocp[-1] - x_sim[-1])
 
     print("=" * 70)
-    print(f"OCP vs. finer re-simulation (M = {M} sub-steps per interval, fixed step)")
+    print(f"OCP vs. finer re-simulation (M = {ocp_cfg.N_FE_sim} sub-steps per interval, fixed step)")
     print("=" * 70)
     print(f"OCP final state:          {x_ocp[-1]}")
     print(f"Simulated final state:    {x_sim[-1]}")
@@ -106,14 +79,14 @@ def main():
     nosnoc.latexify_plot()
     fig, axes = plt.subplots(2, 1, figsize=(7, 7), sharex=True)
     axes[0].plot(t_ocp, x_ocp[:, 0], "-", label="OCP")
-    axes[0].plot(t_sim, x_sim[:, 0], "--", label=f"Simulated (M={M})")
+    axes[0].plot(t_sim, x_sim[:, 0], "--", label=f"Simulated (M={ocp_cfg.N_FE_sim})")
     axes[0].set_ylabel("$p_x$ [m]")
     axes[0].set_title("OCP result vs. finer re-simulation")
     axes[0].legend()
     axes[0].grid(alpha=0.3)
 
     axes[1].plot(t_ocp, x_ocp[:, 1], "-", label="OCP")
-    axes[1].plot(t_sim, x_sim[:, 1], "--", label=f"Simulated (M={M})")
+    axes[1].plot(t_sim, x_sim[:, 1], "--", label=f"Simulated (M={ocp_cfg.N_FE_sim})")
     axes[1].set_ylabel("$p_z$ [m]")
     axes[1].set_xlabel("$t$ [s]")
     axes[1].legend()

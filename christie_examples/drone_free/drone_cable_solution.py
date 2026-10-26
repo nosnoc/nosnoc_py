@@ -114,30 +114,42 @@ def main():
     cfg = DroneCableConfig(d=float(sol["d"]))
     x_ref_full = np.asarray(sol["x_ref_full"], dtype=float)
     max_thrust = float(sol["max_thrust"])
+    u_res = np.asarray(sol["u"], dtype=float)
+    
 
-    print(f"Loaded solution: objective={float(sol['objective']):.4f}, "
-          f"converged={bool(sol['converged'])}")
+    # print(f"Loaded solution: objective={float(sol['objective']):.4f}, "
+    #       f"converged={bool(sol['converged'])}")
 
-    plots.plot_xz_path(
-        sol["x"], x_ref_full, cfg,
-        save_path=os.path.join(results_path, "xz_path.png"),
-    )
-    plots.plot_thrusts(
-        sol["u"], sol["t_u"], max_thrust,
-        save_path=os.path.join(results_path, "thrusts.png"),
-    )
-    plots.plot_contacts(
-        sol["t_full"], sol["x_full"], sol["t_lambda"], sol["lambda_normal"],
-        save_path=os.path.join(results_path, "contacts.png"),
-    )
-    plots.animate_flight(
-        sol["x"], sol["t"], x_ref_full, cfg,
-        save_path=os.path.join(results_path, "drone_flight.gif"),
-        show=False,
-    )
+    # plots.plot_xz_path(
+    #     sol["x"], x_ref_full, cfg,
+    #     save_path=os.path.join(results_path, "xz_path.png"),
+    # )
+    # plots.plot_thrusts(
+    #     sol["u"], sol["t_u"], max_thrust,
+    #     save_path=os.path.join(results_path, "thrusts.png"),
+    # )
+    # plots.plot_contacts(
+    #     sol["t_full"], sol["x_full"], sol["t_lambda"], sol["lambda_normal"],
+    #     save_path=os.path.join(results_path, "contacts.png"),
+    # )
+    # plots.animate_flight(
+    #     sol["x"], sol["t"], x_ref_full, cfg,
+    #     save_path=os.path.join(results_path, "drone_flight.gif"),
+    #     show=False,
+    # )
 
     sol.close()
-    plt.show()
+    # plt.show()
+    print("u_res: ", u_res) 
+    print("u_res shape: ", u_res.shape)
+    # print("t_res: ", sol["t"])
+    # print("t_u_res: ", sol["t_u"])
+    # print("t_lambda_res: ", sol["t_lambda"])
+    # print("lambda_normal_res: ", sol["lambda_normal"])
+    # print("t_full_res: ", sol["t_full"])
+    # print("x_full_res: ", sol["x_full"])
+    # print("t_lambda_full_res: ", sol["t_lambda_full"])
+    # print("x_ref_full: ", x_ref_full)
 
 if __name__ == "__main__":
     main()

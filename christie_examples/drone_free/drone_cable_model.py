@@ -83,6 +83,16 @@ class DroneCableOCPConfig:
     N_stages: int = 50           # control horizon length; T = N_stages * sampling_time = 7.5 s
     n_s: int = 2                 # Runge-Kutta stages per finite element
     N_finite_elements: int = 2   # N_FE finite elements per control stage
+    
+    # `nosnoc` homotopy solver settings
+    homotopy_update_slope: float = 0.2      # 0.1
+    N_homotopy: int = 12                    # 100
+    complementarity_tol: float = 1e-6
+    print_level: int = 3
+
+    # Simulation settings
+    N_FE_sim: int = 8
+
 
     max_thrust: float = 15.0     # each rotor thrust is constrained to [0, max_thrust]
 
@@ -107,24 +117,20 @@ class DroneCableOCPConfig:
     # climb_frac: float = 0.2
     # land_frac: float = 0.2
 
-    # `nosnoc` homotopy solver settings
-    homotopy_update_slope: float = 0.2      # 0.1
-    N_homotopy: int = 12                    # 100
-    complementarity_tol: float = 1e-6
-    print_level: int = 3
+
 
 def build_drone_cable_model(cfg: DroneCableConfig, ocp_cfg: DroneCableOCPConfig, x_ref_T_val: np.ndarray):
     """
     Build Planar "drone tethered to the ground by a cable" as a `nosnoc.model.Cls`
     
-    Physics:
-        state   x = (q, v),  q = (p_x, p_z, pitch),  v = (v_x, v_z, v_pitch)   [n_q = n_v = 3]
-        control u = (f_left, f_right)                                        [rotor thrusts >= 0]
+        Physics:
+            state   x = (q, v),  q = (p_x, p_z, pitch),  v = (v_x, v_z, v_pitch)   [n_q = n_v = 3]
+            control u = (f_left, f_right)                                        [rotor thrusts >= 0]
 
-        M(q) v_dot = f_v(q, v, u) + J_normal(q) @ lambda_normal
+            M(q) v_dot = f_v(q, v, u) + J_normal(q) @ lambda_normal
 
-    with M = diag(mass, mass, inertia) constant, and two unilateral contacts stacked in
-    `f_c = (f_c_ground, f_c_cable)`
+        with M = diag(mass, mass, inertia) constant, and two unilateral contacts stacked in
+        `f_c = (f_c_ground, f_c_cable)`
 
     """
     nx, nu = cfg.nx, cfg.nu
