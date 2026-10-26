@@ -1,0 +1,6 @@
+drone_ground/results/
+drone_ground/__pycache__
+disc_obstacle/results/
+disc_obstacle/__pycache__
+drone_free/results/
+drone_free/__pycache__

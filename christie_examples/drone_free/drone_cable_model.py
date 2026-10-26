@@ -66,8 +66,8 @@ class DroneCableConfig:
     d: float = 0.2                     # distance from the center of mass to each rotor
     gravity: float = 9.81
 
-    cable_length: float = 1.2          # length of the cable tethering the drone to the ground
-    cable_origin: np.ndarray = field(default_factory=lambda: np.array([0.0, 0.0]))
+    # cable_length: float = 1.2          # length of the cable tethering the drone to the ground
+    # cable_origin: np.ndarray = field(default_factory=lambda: np.array([0.0, 0.0]))
 
 @dataclass
 class DroneCableOCPConfig:
@@ -77,7 +77,7 @@ class DroneCableOCPConfig:
     sampling_time: float = 0.15
     N_stages: int = 50           # control horizon length; T = N_stages * sampling_time = 7.5 s
     n_s: int = 2                 # Runge-Kutta stages per finite element
-    N_finite_elements: int = 2   # finite elements per control stage
+    N_finite_elements: int = 2   # N_FE finite elements per control stage
 
     max_thrust: float = 15.0     # each rotor thrust is constrained to [0, max_thrust]
 
@@ -95,15 +95,15 @@ class DroneCableOCPConfig:
 
     # Reference trajectory shape: climb -> one ellipse loop -> descend,
     # see `drone_cable_reference.py::build_reference_trajectory`.
-    ellipse_center_z: float = 1.0
-    ellipse_a: float = 1.0
-    ellipse_b: float = 0.25
-    climb_frac: float = 0.2
-    land_frac: float = 0.2
+    # ellipse_center_z: float = 1.0
+    # ellipse_a: float = 1.0
+    # ellipse_b: float = 0.25
+    # climb_frac: float = 0.2
+    # land_frac: float = 0.2
 
     # `nosnoc` homotopy solver settings
-    homotopy_update_slope: float = 0.2
-    N_homotopy: int = 12
+    homotopy_update_slope: float = 0.2      # 0.1
+    N_homotopy: int = 12                    # 100
     complementarity_tol: float = 1e-6
     print_level: int = 3
 
@@ -128,6 +128,7 @@ def build_drone_cable_model(cfg: DroneCableConfig, ocp_cfg: DroneCableOCPConfig,
     v = ca.SX.sym("v", nx)   # (v_x, v_z, v_pitch)
     x = ca.vertcat(q, v)
     u = ca.SX.sym("u", nu)   # (f_left, f_right)
+    
     pitch = q[2]
     f_left, f_right = u[0], u[1]
 
@@ -146,13 +147,13 @@ def build_drone_cable_model(cfg: DroneCableConfig, ocp_cfg: DroneCableOCPConfig,
     )
 
     # ------------------------------------------------------------------ contact gap functions
-    f_c_ground = q[1]  # p_z >= 0
+    # f_c_ground = q[1]  # p_z >= 0
 
-    diff = q[0:2] - ca.DM(cfg.cable_origin)
-    dist = ca.sqrt(ca.dot(diff, diff) + 1e-12)  # regularized distance
-    f_c_cable = cfg.cable_length - dist  # cable_length - dist >= 0
+    # diff = q[0:2] - ca.DM(cfg.cable_origin)
+    # dist = ca.sqrt(ca.dot(diff, diff) + 1e-12)  # regularized distance
+    # f_c_cable = cfg.cable_length - dist  # cable_length - dist >= 0
 
-    f_c = ca.vertcat(f_c_ground, f_c_cable)  # n_c = 2: [ground, cable]
+    # f_c = ca.vertcat(f_c_ground, f_c_cable)  # n_c = 2: [ground, cable]
 
     # ------------------------------------------------------------------ reference-tracking cost
     # Time-varying stage reference: one numeric value per control stage
@@ -176,7 +177,7 @@ def build_drone_cable_model(cfg: DroneCableConfig, ocp_cfg: DroneCableOCPConfig,
         x0=x0,
         M=M,
         f_v=f_v,
-        f_c=f_c,
+        f_c=None,
         e=ocp_cfg.restitution,
         mu=0.0,  # frictionless contacts
         p_time_var=x_ref, p_time_var_val=np.zeros(nx),   # overwritten per stage before solving
