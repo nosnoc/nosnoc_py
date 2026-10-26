@@ -43,8 +43,9 @@ def _lambda_time_grid(solver):
     return np.array(t)
 
 
-def plot_xz_path(solver, x_ref_full, cfg: DroneCableConfig, save_path=None):
-    x_res = solver.get("x")
+def plot_xz_path(x_res, x_ref_full, cfg: DroneCableConfig, save_path=None):
+    x_res = np.asarray(x_res, dtype=float)
+    x_ref_full = np.asarray(x_ref_full, dtype=float)
 
     fig, ax = plt.subplots(figsize=(6, 6))
     ax.plot(x_ref_full[:, 0], x_ref_full[:, 1], "--", color="tab:purple", label="Reference path")
@@ -79,9 +80,9 @@ def plot_xz_path(solver, x_ref_full, cfg: DroneCableConfig, save_path=None):
     return fig
 
 
-def plot_thrusts(solver, cfg: DroneCableConfig, max_thrust: float, save_path=None):
-    u_res = solver.get("u")
-    t_control = solver.get_control_grid()
+def plot_thrusts(u_res, t_control, max_thrust: float, save_path=None):
+    u_res = np.asarray(u_res, dtype=float)
+    t_control = np.asarray(t_control, dtype=float)
 
     fig, ax = plt.subplots(figsize=(7, 4))
     ax.step(t_control[:-1], u_res[:, 0], where="post", label="$f_{\\mathrm{left}}$")
@@ -100,16 +101,17 @@ def plot_thrusts(solver, cfg: DroneCableConfig, max_thrust: float, save_path=Non
     return fig
 
 
-def plot_contacts(solver, cfg: DroneCableConfig, save_path=None):
-    t_full = solver.get_time_grid_full()
-    x_full = solver.get_full("x")
+def plot_contacts(t_full, x_full, t_lambda, lambda_normal, save_path=None):
+    t_full = np.asarray(t_full, dtype=float)
+    x_full = np.asarray(x_full, dtype=float)
+    t_lambda = np.asarray(t_lambda, dtype=float)
+    lambda_normal = np.asarray(lambda_normal, dtype=float)
 
     ground_gap = x_full[:, 1]
     # diff = x_full[:, 0:2] - cfg.cable_origin
     # cable_gap = cfg.cable_length - np.hypot(diff[:, 0], diff[:, 1])
 
-    t_lambda = _lambda_time_grid(solver)
-    lambda_normal = solver.get_full("lambda_normal")  # columns: [ground]  # , cable]
+    # columns: [ground]  # , cable]
     lambda_ground = lambda_normal[:, 0] if np.ndim(lambda_normal) > 1 else lambda_normal
 
     # fig, axes = plt.subplots(2, 1, figsize=(7, 7), sharex=True)
@@ -152,7 +154,7 @@ def plot_contacts(solver, cfg: DroneCableConfig, save_path=None):
     return fig
 
 
-def animate_flight(solver, x_ref_full, cfg: DroneCableConfig, save_path=None,
+def animate_flight(x_res, t, x_ref_full, cfg: DroneCableConfig, save_path=None,
                    fps=20, show=False):
     """
     Animate the planar drone flying the solved trajectory in the (p_x, p_z) plane.
@@ -160,8 +162,9 @@ def animate_flight(solver, x_ref_full, cfg: DroneCableConfig, save_path=None,
     The drone is drawn as a body bar between the two rotors, oriented by pitch.
     Saves a GIF when ``save_path`` is set (Pillow writer).
     """
-    x_res = np.asarray(solver.get("x"), dtype=float)
-    t = np.asarray(solver.get_time_grid(), dtype=float)
+    x_res = np.asarray(x_res, dtype=float)
+    t = np.asarray(t, dtype=float)
+    x_ref_full = np.asarray(x_ref_full, dtype=float)
     n_frames = x_res.shape[0]
     if n_frames < 2:
         raise ValueError("Need at least two states to animate.")

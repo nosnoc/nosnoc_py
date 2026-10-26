@@ -1,10 +1,13 @@
 """
-Tethered-drone OCP example -- solve and report.
+Tethered-drone OCP example -- solve, save, and report.
 
 Run this file directly:
 
     python run_drone_cable_example.py
 
+To reload plots from a saved solution without re-solving:
+
+    python load_sol.py
 """
 import os
 import sys
@@ -19,6 +22,8 @@ os.makedirs(results_path, exist_ok=True)
 
 from drone_cable_model import DroneCableConfig, DroneCableOCPConfig
 from drone_cable_ocp import solve_drone_cable_ocp
+from drone_cable_solution import save_solution
+from drone_cable_plot import _lambda_time_grid
 import drone_cable_plot as plots
 
 
@@ -58,14 +63,29 @@ def main():
     cfg = DroneCableConfig()
     ocp_cfg = DroneCableOCPConfig()
 
-    solver, x_ref_full = solve_drone_cable_ocp(cfg, ocp_cfg)
+    solver, x_ref_full, stats = solve_drone_cable_ocp(cfg, ocp_cfg)
     print_summary(solver, x_ref_full, cfg, ocp_cfg)
 
-    plots.plot_xz_path(solver, x_ref_full, cfg, save_path=os.path.join(results_path, "xz_path.png"))
-    plots.plot_thrusts(solver, cfg, ocp_cfg.max_thrust, save_path=os.path.join(results_path, "thrusts.png"))
-    plots.plot_contacts(solver, cfg, save_path=os.path.join(results_path, "contacts.png"))
+    save_solution(
+        solver, x_ref_full, cfg, ocp_cfg, stats=stats,
+        path=os.path.join(results_path, "drone_ocp_solution.npz"),
+    )
+
+    plots.plot_xz_path(
+        solver.get("x"), x_ref_full, cfg,
+        save_path=os.path.join(results_path, "xz_path.png"),
+    )
+    plots.plot_thrusts(
+        solver.get("u"), solver.get_control_grid(), ocp_cfg.max_thrust,
+        save_path=os.path.join(results_path, "thrusts.png"),
+    )
+    plots.plot_contacts(
+        solver.get_time_grid_full(), solver.get_full("x"),
+        _lambda_time_grid(solver), solver.get_full("lambda_normal"),
+        save_path=os.path.join(results_path, "contacts.png"),
+    )
     plots.animate_flight(
-        solver, x_ref_full, cfg,
+        solver.get("x"), solver.get_time_grid(), x_ref_full, cfg,
         save_path=os.path.join(results_path, "drone_flight.gif"),
         show=False,
     )

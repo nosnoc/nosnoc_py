@@ -79,7 +79,7 @@ def main():
     cfg = DroneCableConfig()
     ocp_cfg = DroneCableOCPConfig()
 
-    solver, x_ref_full = solve_drone_cable_ocp(cfg, ocp_cfg)
+    solver, x_ref_full, _stats = solve_drone_cable_ocp(cfg, ocp_cfg)
     x_ocp = solver.get("x")
     t_ocp = solver.get_time_grid()
 
