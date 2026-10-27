@@ -2,13 +2,13 @@
 Plotting helpers for the tethered-drone OCP result.
 
 Figures:
-  1. XZ path: the flown trajectory vs. the reference and the ground line.
-     # (cable reach: dashed circle of radius `cable_length` around the cable origin — disabled)
+  1. XZ path: the flown trajectory vs. the reference, ground line, and cable reach circle.
   2. Rotor thrusts (f_left, f_right) over time, with the [0, max_thrust] bounds marked.
   3. Contact diagnostics: ground gap (p_z) and contact force (lambda_normal).
      # (cable gap / tension subplot — disabled)
      Complementarity: 0 <= lambda_normal _|_ f_c(q) >= 0.
   4. Flight GIF: planar drone (body + rotors) flying the solved trajectory.
+  5. Side-by-side XZ paths: OCP vs open-loop simulation (plus shared reference).
 """
 import numpy as np
 import matplotlib.pyplot as plt
@@ -23,6 +23,15 @@ def _drone_body_xz(px, pz, pitch, d):
     left = np.array([px - d * c, pz - d * s])
     right = np.array([px + d * c, pz + d * s])
     return left, right
+
+
+def _draw_cable_reach(ax, cfg: DroneCableConfig):
+    """Dashed circle of radius ``cable_length`` centered at ``cable_origin``."""
+    theta = np.linspace(0, 2 * np.pi, 200)
+    cx, cy = cfg.cable_origin
+    ax.plot(cx + cfg.cable_length * np.cos(theta), cy + cfg.cable_length * np.sin(theta),
+            ":", color="gray", label="Cable reach")
+    ax.plot(cx, cy, "s", color="gray", markersize=5, label="Cable anchor")
 
 
 def _lambda_time_grid(solver):
@@ -53,26 +62,69 @@ def plot_xz_path(x_res, x_ref_full, cfg: DroneCableConfig, save_path=None):
     ax.plot(x_res[0, 0], x_res[0, 1], "o", color="black", zorder=5, label="Start")
 
     ax.axhline(0.0, color="saddlebrown", linewidth=2, label="Ground")
-
-    # # Cable reach (the drone's position is constrained to this disk).
-    # theta = np.linspace(0, 2 * np.pi, 200)
-    # cx, cy = cfg.cable_origin
-    # ax.plot(cx + cfg.cable_length * np.cos(theta), cy + cfg.cable_length * np.sin(theta),
-    #          ":", color="gray", label="Cable reach")
-    # ax.plot(cx, cy, "s", color="gray", label="Cable anchor")
+    _draw_cable_reach(ax, cfg)
 
     x_span = np.concatenate([x_ref_full[:, 0], x_res[:, 0]])
     z_span = np.concatenate([x_ref_full[:, 1], x_res[:, 1]])
+    cx, cy = cfg.cable_origin
     pad = 0.3
-    ax.set_xlim(x_span.min() - pad, x_span.max() + pad)
-    # ax.set_ylim(-0.2, max(z_span.max(), cy + cfg.cable_length) + pad)
-    ax.set_ylim(-0.2, z_span.max() + pad)
+    ax.set_xlim(min(x_span.min(), cx - cfg.cable_length) - pad,
+                max(x_span.max(), cx + cfg.cable_length) + pad)
+    ax.set_ylim(-0.2, max(z_span.max(), cy + cfg.cable_length) + pad)
     ax.set_aspect("equal", adjustable="box")
     ax.set_xlabel("$p_x$ [m]")
     ax.set_ylabel("$p_z$ [m]")
     ax.set_title("Drone flight path")
     ax.legend(loc="upper right", fontsize=8)
     ax.grid(alpha=0.3)
+    fig.tight_layout()
+    if save_path:
+        fig.savefig(save_path, dpi=150)
+        print(f"Saved {save_path}")
+    return fig
+
+
+def plot_xz_path_compare(x_ocp, x_sim, x_ref_full, cfg: DroneCableConfig,
+                         sim_label="Simulated", save_path=None):
+    """
+    Side-by-side (p_x, p_z) paths: OCP (left) vs open-loop simulation (right),
+    both against the same reference.
+    """
+    x_ocp = np.asarray(x_ocp, dtype=float)
+    x_sim = np.asarray(x_sim, dtype=float)
+    x_ref_full = np.asarray(x_ref_full, dtype=float)
+
+    fig, axes = plt.subplots(1, 2, figsize=(12, 5), sharex=True, sharey=True)
+
+    panels = (
+        (axes[0], x_ocp, "OCP", "tab:blue"),
+        (axes[1], x_sim, sim_label, "tab:orange"),
+    )
+    for ax, x_traj, title, color in panels:
+        ax.plot(x_ref_full[:, 0], x_ref_full[:, 1], "--", color="tab:purple",
+                label="Reference")
+        ax.plot(x_traj[:, 0], x_traj[:, 1], "-", color=color, linewidth=2, label=title)
+        ax.plot(x_traj[0, 0], x_traj[0, 1], "o", color="black", zorder=5, label="Start")
+        ax.axhline(0.0, color="saddlebrown", linewidth=2, label="Ground")
+        _draw_cable_reach(ax, cfg)
+        ax.set_aspect("equal", adjustable="box")
+        ax.set_xlabel("$p_x$ [m]")
+        ax.set_title(title)
+        ax.legend(loc="upper right", fontsize=8)
+        ax.grid(alpha=0.3)
+
+    axes[0].set_ylabel("$p_z$ [m]")
+
+    xs = np.concatenate([x_ref_full[:, 0], x_ocp[:, 0], x_sim[:, 0]])
+    zs = np.concatenate([x_ref_full[:, 1], x_ocp[:, 1], x_sim[:, 1]])
+    cx, cy = cfg.cable_origin
+    pad = 0.3
+    for ax in axes:
+        ax.set_xlim(min(xs.min(), cx - cfg.cable_length) - pad,
+                    max(xs.max(), cx + cfg.cable_length) + pad)
+        ax.set_ylim(-0.2, max(zs.max(), cy + cfg.cable_length) + pad)
+
+    fig.suptitle("OCP vs simulation — flight path", fontsize=12)
     fig.tight_layout()
     if save_path:
         fig.savefig(save_path, dpi=150)

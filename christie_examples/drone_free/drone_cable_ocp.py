@@ -14,7 +14,7 @@ sys.path.append(local_path)
 import nosnoc
 
 from drone_cable_model import DroneCableConfig, DroneCableOCPConfig
-from drone_cable_model import build_drone_cable_model, build_reference_trajectory
+from drone_cable_model import build_drone_cable_model, build_reference_trajectory, build_drone_cable_model_sim
 
 from drone_cable_solution import load_solution
 
@@ -129,7 +129,7 @@ def simulate_drone_cable_ocp(sol_path, cfg: DroneCableConfig, ocp_cfg: DroneCabl
 
     x0 = np.concatenate([ocp_cfg.x_init, ocp_cfg.v_init])
     # returns a nosnoc.model.Cls
-    model = build_drone_cable_model(cfg, ocp_cfg, x_ref_T_val=x_ref_full[-1, :])
+    model = build_drone_cable_model_sim(cfg, ocp_cfg)
     opts = get_nosnoc_simulation_options(ocp_cfg)
     integrator_opts = get_default_integrator_options(ocp_cfg)
 

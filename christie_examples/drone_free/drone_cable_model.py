@@ -71,7 +71,7 @@ class DroneCableConfig:
     d: float = 0.2                     # distance from the center of mass to each rotor
     gravity: float = 9.81
 
-    cable_length: float = 6          # length of the cable tethering the drone to the ground
+    cable_length: float = 2.5         # length of the cable tethering the drone to the ground
     cable_origin: np.ndarray = field(default_factory=lambda: np.array([0.0, 0.0]))
 
 @dataclass
@@ -108,16 +108,6 @@ class DroneCableOCPConfig:
     x_final: np.ndarray = field(default_factory=lambda: np.array([-2.0, 0.0, 0.0]))
     v_init: np.ndarray = field(default_factory=lambda: np.array([0.0, 0.0, 0.0]))
     u_init: np.ndarray = field(default_factory=lambda: np.array([0.0, 0.0]))
-
-    # Reference trajectory shape: climb -> one ellipse loop -> descend,
-    # see `drone_cable_reference.py::build_reference_trajectory`.
-    # ellipse_center_z: float = 1.0
-    # ellipse_a: float = 1.0
-    # ellipse_b: float = 0.25
-    # climb_frac: float = 0.2
-    # land_frac: float = 0.2
-
-
 
 def build_drone_cable_model(cfg: DroneCableConfig, ocp_cfg: DroneCableOCPConfig, x_ref_T_val: np.ndarray):
     """
@@ -161,11 +151,11 @@ def build_drone_cable_model(cfg: DroneCableConfig, ocp_cfg: DroneCableOCPConfig,
     # ------------------------------------------------------------------ contact gap functions
     f_c_ground = q[1]  # p_z >= 0
 
-    # diff = q[0:2] - ca.DM(cfg.cable_origin)
-    # dist = ca.sqrt(ca.dot(diff, diff) + 1e-12)  # regularized distance
-    # f_c_cable = cfg.cable_length - dist  # cable_length - dist >= 0
+    diff = q[0:2] - ca.DM(cfg.cable_origin)
+    dist = ca.sqrt(ca.dot(diff, diff) + 1e-12)  # regularized distance
+    f_c_cable = cfg.cable_length - dist  # cable_length - dist >= 0
 
-    # f_c = ca.vertcat(f_c_ground, f_c_cable)  # n_c = 2: [ground, cable]
+    f_c = ca.vertcat(f_c_ground, f_c_cable)  # n_c = 2: [ground, cable]
 
     # ------------------------------------------------------------------ reference-tracking cost
     # Time-varying stage reference: one numeric value per control stage
@@ -189,12 +179,82 @@ def build_drone_cable_model(cfg: DroneCableConfig, ocp_cfg: DroneCableOCPConfig,
         x0=x0,
         M=M,
         f_v=f_v,
-        f_c=f_c_ground,
+        # f_c=f_c_ground,
+        f_c=f_c,
         e=ocp_cfg.restitution,
         mu=0.0,  # frictionless contacts
         p_time_var=x_ref, p_time_var_val=np.zeros(nx),   # overwritten per stage before solving
         f_q=f_q,
         f_q_T=f_q_T,
         name="drone_ground_cable",
+    )
+    return model
+
+def build_drone_cable_model_sim(cfg: DroneCableConfig, ocp_cfg: DroneCableOCPConfig):
+    """
+    Build Planar "drone tethered to the ground by a cable" as a `nosnoc.model.Cls`
+    
+        Physics:
+            state   x = (q, v),  q = (p_x, p_z, pitch),  v = (v_x, v_z, v_pitch)   [n_q = n_v = 3]
+            control u = (f_left, f_right)                                        [rotor thrusts >= 0]
+
+            M(q) v_dot = f_v(q, v, u) + J_normal(q) @ lambda_normal
+
+        with M = diag(mass, mass, inertia) constant, and two unilateral contacts stacked in
+        `f_c = (f_c_ground, f_c_cable)`
+
+    """
+    nx, nu = cfg.nx, cfg.nu
+
+    # ------------------------------------------------------------------ states / controls
+    q = ca.SX.sym("q", nx)   # (p_x, p_z, pitch)
+    v = ca.SX.sym("v", nx)   # (v_x, v_z, v_pitch)
+    x = ca.vertcat(q, v)
+    u = ca.SX.sym("u", nu)   # (f_left, f_right)
+
+    pitch = q[2]
+    f_left, f_right = u[0], u[1]
+
+    # ------------------------------------------------------------------ rigid body dynamics
+    M = np.diag([cfg.mass, cfg.mass, cfg.inertia])
+
+    Fx_thrust = -(f_left + f_right) * ca.sin(pitch)
+    Fz_thrust = (f_left + f_right) * ca.cos(pitch)
+    torque_thrust = (f_right - f_left) * cfg.d
+
+    # Generalized force excluding contact forces
+    f_v = ca.vertcat(
+        Fx_thrust,
+        Fz_thrust - cfg.mass * cfg.gravity,
+        torque_thrust,
+    )
+
+    # ------------------------------------------------------------------ contact gap functions
+    f_c_ground = q[1]  # p_z >= 0
+
+    diff = q[0:2] - ca.DM(cfg.cable_origin)
+    dist = ca.sqrt(ca.dot(diff, diff) + 1e-12)  # regularized distance
+    f_c_cable = cfg.cable_length - dist  # cable_length - dist >= 0
+
+    f_c = ca.vertcat(f_c_ground, f_c_cable)  # n_c = 2: [ground, cable]
+
+   
+    # ------------------------------------------------------------------ bounds / initial state
+    lbu = np.full(nu, -ocp_cfg.max_thrust)
+    ubu = np.full(nu, ocp_cfg.max_thrust)
+    x0 = np.concatenate([ocp_cfg.x_init, ocp_cfg.v_init])
+
+    model = nosnoc.model.Cls(
+        x=x,
+        u=u, lbu=lbu, ubu=ubu, u0=ocp_cfg.u_init,
+        x0=x0,
+        M=M,
+        f_v=f_v,
+        # f_c=f_c_ground,
+        f_c=f_c,
+        e=ocp_cfg.restitution,
+        mu=0.0,  # frictionless contacts
+        # f_q=0, f_q_T=0,
+        name="drone_ground_cable_sim",
     )
     return model
