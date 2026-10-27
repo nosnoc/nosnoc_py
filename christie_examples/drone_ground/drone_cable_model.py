@@ -63,7 +63,7 @@ class DroneCableConfig:
 
     mass: float = 0.5   # drone mass [kg]
     inertia: float = 0.04
-    d: float = 0.2                     # distance from the center of mass to each rotor
+    d: float = 0.2                     # distance from the drone's center of mass to each rotor
     gravity: float = 9.81
 
     cable_length: float = 1.2          # length of the cable tethering the drone to the ground
@@ -77,7 +77,16 @@ class DroneCableOCPConfig:
     sampling_time: float = 0.15
     N_stages: int = 50           # control horizon length; T = N_stages * sampling_time = 7.5 s
     n_s: int = 2                 # Runge-Kutta stages per finite element
-    N_finite_elements: int = 2   # finite elements per control stage
+    N_finite_elements: int = 2   # N_FE finite elements per control stage
+    
+    # `nosnoc` homotopy solver settings
+    homotopy_update_slope: float = 0.2      # 0.1
+    N_homotopy: int = 12                    # 100
+    complementarity_tol: float = 1e-6
+    print_level: int = 3
+
+    # Simulation settings
+    N_FE_sim: int = 8
 
     max_thrust: float = 15.0     # each rotor thrust is constrained to [0, max_thrust]
 
@@ -101,24 +110,19 @@ class DroneCableOCPConfig:
     climb_frac: float = 0.2
     land_frac: float = 0.2
 
-    # `nosnoc` homotopy solver settings
-    homotopy_update_slope: float = 0.2
-    N_homotopy: int = 12
-    complementarity_tol: float = 1e-6
-    print_level: int = 3
 
 def build_drone_cable_model(cfg: DroneCableConfig, ocp_cfg: DroneCableOCPConfig, x_ref_T_val: np.ndarray):
     """
     Build Planar "drone tethered to the ground by a cable" as a `nosnoc.model.Cls`
     
-    Physics:
-        state   x = (q, v),  q = (p_x, p_z, pitch),  v = (v_x, v_z, v_pitch)   [n_q = n_v = 3]
-        control u = (f_left, f_right)                                        [rotor thrusts >= 0]
+        Physics:
+            state   x = (q, v),  q = (p_x, p_z, pitch),  v = (v_x, v_z, v_pitch)   [n_q = n_v = 3]
+            control u = (f_left, f_right)                                        [rotor thrusts >= 0]
 
-        M(q) v_dot = f_v(q, v, u) + J_normal(q) @ lambda_normal
+            M(q) v_dot = f_v(q, v, u) + J_normal(q) @ lambda_normal
 
-    with M = diag(mass, mass, inertia) constant, and two unilateral contacts stacked in
-    `f_c = (f_c_ground, f_c_cable)`
+        with M = diag(mass, mass, inertia) constant, and two unilateral contacts stacked in
+        `f_c = (f_c_ground, f_c_cable)`
 
     """
     nx, nu = cfg.nx, cfg.nu
@@ -128,6 +132,7 @@ def build_drone_cable_model(cfg: DroneCableConfig, ocp_cfg: DroneCableOCPConfig,
     v = ca.SX.sym("v", nx)   # (v_x, v_z, v_pitch)
     x = ca.vertcat(q, v)
     u = ca.SX.sym("u", nu)   # (f_left, f_right)
+
     pitch = q[2]
     f_left, f_right = u[0], u[1]
 
@@ -176,6 +181,7 @@ def build_drone_cable_model(cfg: DroneCableConfig, ocp_cfg: DroneCableOCPConfig,
         x0=x0,
         M=M,
         f_v=f_v,
+        # f_c=f_c_ground,
         f_c=f_c,
         e=ocp_cfg.restitution,
         mu=0.0,  # frictionless contacts
@@ -183,5 +189,74 @@ def build_drone_cable_model(cfg: DroneCableConfig, ocp_cfg: DroneCableOCPConfig,
         f_q=f_q,
         f_q_T=f_q_T,
         name="drone_ground_cable",
+    )
+    return model
+
+def build_drone_cable_model_sim(cfg: DroneCableConfig, ocp_cfg: DroneCableOCPConfig):
+    """
+    Build Planar "drone tethered to the ground by a cable" as a `nosnoc.model.Cls`
+    
+        Physics:
+            state   x = (q, v),  q = (p_x, p_z, pitch),  v = (v_x, v_z, v_pitch)   [n_q = n_v = 3]
+            control u = (f_left, f_right)                                        [rotor thrusts >= 0]
+
+            M(q) v_dot = f_v(q, v, u) + J_normal(q) @ lambda_normal
+
+        with M = diag(mass, mass, inertia) constant, and two unilateral contacts stacked in
+        `f_c = (f_c_ground, f_c_cable)`
+
+    """
+    nx, nu = cfg.nx, cfg.nu
+
+    # ------------------------------------------------------------------ states / controls
+    q = ca.SX.sym("q", nx)   # (p_x, p_z, pitch)
+    v = ca.SX.sym("v", nx)   # (v_x, v_z, v_pitch)
+    x = ca.vertcat(q, v)
+    u = ca.SX.sym("u", nu)   # (f_left, f_right)
+
+    pitch = q[2]
+    f_left, f_right = u[0], u[1]
+
+    # ------------------------------------------------------------------ rigid body dynamics
+    M = np.diag([cfg.mass, cfg.mass, cfg.inertia])
+
+    Fx_thrust = -(f_left + f_right) * ca.sin(pitch)
+    Fz_thrust = (f_left + f_right) * ca.cos(pitch)
+    torque_thrust = (f_right - f_left) * cfg.d
+
+    # Generalized force excluding contact forces
+    f_v = ca.vertcat(
+        Fx_thrust,
+        Fz_thrust - cfg.mass * cfg.gravity,
+        torque_thrust,
+    )
+
+    # ------------------------------------------------------------------ contact gap functions
+    f_c_ground = q[1]  # p_z >= 0
+
+    diff = q[0:2] - ca.DM(cfg.cable_origin)
+    dist = ca.sqrt(ca.dot(diff, diff) + 1e-12)  # regularized distance
+    f_c_cable = cfg.cable_length - dist  # cable_length - dist >= 0
+
+    f_c = ca.vertcat(f_c_ground, f_c_cable)  # n_c = 2: [ground, cable]
+
+   
+    # ------------------------------------------------------------------ bounds / initial state
+    lbu = np.full(nu, -ocp_cfg.max_thrust)
+    ubu = np.full(nu, ocp_cfg.max_thrust)
+    x0 = np.concatenate([ocp_cfg.x_init, ocp_cfg.v_init])
+
+    model = nosnoc.model.Cls(
+        x=x,
+        u=u, lbu=lbu, ubu=ubu, u0=ocp_cfg.u_init,
+        x0=x0,
+        M=M,
+        f_v=f_v,
+        # f_c=f_c_ground,
+        f_c=f_c,
+        e=ocp_cfg.restitution,
+        mu=0.0,  # frictionless contacts
+        # f_q=0, f_q_T=0,
+        name="drone_ground_cable_sim",
     )
     return model
