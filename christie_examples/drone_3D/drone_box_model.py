@@ -1,5 +1,6 @@
 import casadi as ca
 import numpy as np
+import pinocchio.casadi as cpin
 
 import nosnoc
 
@@ -105,7 +106,7 @@ class Drone3DConfig:
     # z_max_b2: float = 2.0
 
 @dataclass
-class DroneBoxOCPConfig:
+class Drone3DOCPConfig:
     """
     Discretization, cost, initial/target state and solver settings for the tracking OCP.
     """
@@ -123,25 +124,32 @@ class DroneBoxOCPConfig:
     # Simulation settings
     N_FE_sim: int = 2
 
-    # Both contacts (drone-ground, box-ground, cable) are modeled as perfectly inelastic (e = 0)
+    # Ground contact is modeled as perfectly inelastic (e = 0).
     restitution: float = 0.0
 
-    # Running, terminal and control-effort cost weights.
-    Q: np.ndarray = field(default_factory=lambda: np.diag([10.0, 10.0, 1.0, 100.0, 100.0]))
-    Q_terminal: np.ndarray = field(default_factory=lambda: np.diag([0.0, 10.0, 10.0, 400.0, 400.0]))
-    R: np.ndarray = field(default_factory=lambda: np.diag([0.05, 0.05]))
+    # Running / terminal costs on free-flyer q (7) and v (6), and 4 rotor thrusts.
+    # q = [x, y, z, qx, qy, qz, qw] — weight position more than quaternion.
+    Q: np.ndarray = field(default_factory=lambda: np.diag(
+        [20.0, 20.0, 20.0, 1.0, 1.0, 1.0, 1.0]
+    ))
+    Q_terminal_q: np.ndarray = field(default_factory=lambda: np.diag(
+        [200.0, 200.0, 200.0, 10.0, 10.0, 10.0, 10.0]
+    ))
+    Q_terminal_v: np.ndarray = field(default_factory=lambda: np.diag(
+        [10.0, 10.0, 10.0, 10.0, 10.0, 10.0]
+    ))
+    R: np.ndarray = field(default_factory=lambda: np.diag([0.05, 0.05, 0.05, 0.05]))
 
     cfg = Drone3DConfig()
     robot = cfg.robot
-    q_init = robot.q_neutral
+    q_init = robot.q_neutral.copy()
     v_init = np.zeros(robot.n_v)
     x_init = np.concatenate([q_init, v_init])
     u_init = np.zeros(cfg.nu)
 
-    # Final drone p_x is irrelevant (Q_terminal's first entry is 0) -- only the box's final
-    # position/pitch/velocity are actually targeted; 0.0 there is just a placeholder.
-    q_final = robot.q_neutral
-    q_final[0:3] = [1.0, 2.0, 1.0]
+    # Fly-to-point target: world position (1, 2, 1), identity quaternion, zero velocity.
+    q_final = robot.q_neutral.copy()
+    q_final[0:3] = np.array([1.0, 2.0, 1.0])
     v_final = np.zeros(robot.n_v)
     x_final = np.concatenate([q_final, v_final])
 
@@ -242,70 +250,48 @@ class DroneBoxOCPConfig:
 
 # ------------------------------------------------------------------ model
 
-def _rotation_matrix_expr(q: np.ndarray) -> ca.SX:
-    """Body -> world rotation matrix from a unit quaternion (x,y,z,w)."""
-    qx, qy, qz, qw = q[3], q[4], q[5], q[6]
-    R = ca.vertcat(
-        ca.horzcat(1 - 2 * (qy**2 + qz**2), 2 * (qx * qy - qz * qw), 2 * (qx * qz + qy * qw)),
-        ca.horzcat(2 * (qx * qy + qz * qw), 1 - 2 * (qx**2 + qz**2), 2 * (qy * qz - qx * qw)),
-        ca.horzcat(2 * (qx * qz - qy * qw), 2 * (qy * qz + qx * qw), 1 - 2 * (qx**2 + qy**2)),
-    )
-    return R
-
 def build_drone_box_model(cfg: Drone3DConfig, ocp_cfg: Drone3DOCPConfig):
     """
-    Build the "drone towing a box through a gap" problem as a `nosnoc.model.Cls`.
+    Build a free-flying 3D Crazyflie CLS that flies to a fixed target pose.
 
-        Physics:
-            state   x = (q, v), q = (p_x, p_z, pitch, b_x, b_z),
-                                v = (v_x, v_z, v_pitch, v_bx, v_bz)   [n_q = n_v = 5]
-            control u = (f_left, f_right)                             [rotor thrusts >= 0]
+    Physics:
+        state   x = (q, v),  q in R^7 (xyz + quaternion),  v in R^6 (body twist)
+        control u in R^4     (rotor thrusts along body +z)
+        q_dot = N(q) v
+        M(q) v_dot = f_v(q, v, u) + J_n lambda_n
 
-            M(q) v_dot = f_v(q, v, u) + J_normal(q) @ lambda_normal
+    Contacts:
+        f_c = p_z >= 0  (ground)
 
-        with M = diag(mass_d, mass_d, inertia, mass_b, mass_b) constant, and three unilateral
-        contacts stacked in `f_c = (f_c_ground_drone, f_c_ground_box, f_c_cable)`:
-
-        * f_c_ground_drone(q) = p_z >= 0, f_c_ground_box(q) = b_z >= 0
-        * f_c_cable(q) = cable_length - ||(p_x,p_z) - (b_x,b_z)|| >= 0 
-
-        Two box-shaped obstacles must be avoided by *both* bodies (4 inequalities total).
+    Path equality:
+        ||quaternion||^2 - 1 = 0  (via robot.g_unit_norm)
     """
-    nx, nu = cfg.nx, cfg.nu
+    nu = cfg.nu
     robot = cfg.robot
 
     # ------------------------------------------------------------------ states / controls
     q = robot.q
     v = robot.v
     x = ca.vertcat(q, v)
-    u = ca.SX.sym("u", nu)   # 4 rotors thrusts
-
+    u = ca.SX.sym("u", nu)   # 4 rotor thrusts [N]
 
     # ------------------------------------------------------------------ rigid body dynamics
     M = robot.M
-    R = _rotation_matrix_expr(q)
 
-    # --- Forces  ---
-    # Each rotor pushes along body +z. Sum thrusts, then add gravity expressed in the body.
+    # Actuation wrench in BODY frame (Pinocchio freeflyer convention).
     f_thrust_body = ca.vertcat(0, 0, u[0] + u[1] + u[2] + u[3])
 
-
-    # --- Torques  ---
     a = cfg.prop_xy
     tau_x = a * (-u[0] - u[1] + u[2] + u[3])
     tau_y = a * (-u[0] + u[1] + u[2] - u[3])
-    # Yaw from rotor drag moments (alternating CW/CCW). Scale = km/kf.
     c_tf = cfg.torque_coeff
     tau_z = c_tf * (u[0] - u[1] + u[2] - u[3])
     tau_body = ca.vertcat(tau_x, tau_y, tau_z)
-    
-    tau_ext = ca.vertcat(f_thrust_body, tau_body)  # length n_v = 6 = n_v of M
-    # Pinocchio bias b(q,v) = Coriolis/centrifugal + gravity
-    # (same space as tau / v). Equation: M v_dot + b = tau_ext
-    # => f_v for nosnoc (M v_dot = f_v) is tau_ext - b.
-    b = cpin.nonLinearEffects(
-        robot.casadi_model, robot.casadi_data, q, v
-    )
+
+    tau_ext = ca.vertcat(f_thrust_body, tau_body)  # length n_v = 6
+    # Pinocchio bias b(q,v) = Coriolis/centrifugal + gravity.
+    # M v_dot + b = tau_ext  =>  f_v = tau_ext - b for nosnoc.
+    b = cpin.nonLinearEffects(robot.casadi_model, robot.casadi_data, q, v)
     f_v = tau_ext - b
 
 
@@ -342,38 +328,41 @@ def build_drone_box_model(cfg: Drone3DConfig, ocp_cfg: Drone3DOCPConfig):
     #     # clear_box_top,
     # )
 
-    # ------------------------------------------------------------------ cost
-    # x_ref = ca.SX.sym("x_ref", nx)
-    u_hover = 0.5 * cfg.mass_d * cfg.gravity * ca.DM.ones(nu)  # hover thrust, split across rotors
-    f_q = (q - x_ref).T @ ocp_cfg.Q @ (q - x_ref) + (u - u_hover).T @ ocp_cfg.R @ (u - u_hover)
+    # ------------------------------------------------------------------ path equality: unit quaternion
+    g_path = robot.g_unit_norm
+    lbg_path = np.zeros(g_path.size1())
+    ubg_path = np.zeros(g_path.size1())
 
-    # Terminal cost: track the final target in *both* position and velocity.
-    q_final = ca.DM(ocp_cfg.x_final)
-    v_final = ca.DM(ocp_cfg.v_final)
+    # ------------------------------------------------------------------ cost: fly to fixed (q_final, v_final)
+    q_ref = ca.DM(ocp_cfg.q_final)
+    v_ref = ca.DM(ocp_cfg.v_final)
+    u_hover = (cfg.mass * cfg.gravity / nu) * ca.DM.ones(nu)
 
-    f_q_T = (q - q_final).T @ ocp_cfg.Q_terminal_q @ (q - q_final) \
-        + (v - v_final).T @ ocp_cfg.Q_terminal_v @ (v - v_final)
+    f_q = (q - q_ref).T @ ocp_cfg.Q @ (q - q_ref) \
+        + (u - u_hover).T @ ocp_cfg.R @ (u - u_hover)
+    f_q_T = (q - q_ref).T @ ocp_cfg.Q_terminal_q @ (q - q_ref) \
+        + (v - v_ref).T @ ocp_cfg.Q_terminal_v @ (v - v_ref)
 
     # ------------------------------------------------------------------ bounds / initial state
-    lbu = np.full(nu, 0)
-    ubu = np.full(nu, ocp_cfg.max_thrust)
-    x0 = np.concatenate([ocp_cfg.x_init, ocp_cfg.v_init])
+    lbu = np.zeros(nu)
+    ubu = np.full(nu, cfg.max_thrust)
+    x0 = np.asarray(ocp_cfg.x_init, dtype=float).reshape(-1)
 
     model = nosnoc.model.Cls(
-        x=x,
+        x=x, q=q, v=v, N=robot.N,
         u=u, lbu=lbu, ubu=ubu, u0=ocp_cfg.u_init,
         x0=x0,
+        # lbx=robot.lbx, ubx=robot.ubx,
         M=M,
         f_v=f_v,
-        # f_c=f_c_ground,
-        f_c=f_c,
+        # f_c=f_c,
+        f_c=f_c_ground_drone,
         e=ocp_cfg.restitution,
-        mu=0.0,  # frictionless contacts
-        # g_path=g_path, lbg_path=np.zeros(4), ubg_path=np.inf * np.ones(4),
-        p_time_var=x_ref, p_time_var_val=x_ref_full[0, :],  # overwritten per stage before solving
+        mu=0.0,
+        g_path=g_path, lbg_path=lbg_path, ubg_path=ubg_path,
         f_q=f_q,
         f_q_T=f_q_T,
-        name="drone_box_gap",
+        name="drone_3d_fly_to_point",
     )
     return model
 
