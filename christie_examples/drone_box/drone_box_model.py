@@ -62,12 +62,21 @@ class DroneBoxOCPConfig:
     """
     Discretization, cost, initial/target state and solver settings for the tracking OCP.
     """
-    sampling_time: float = 0.12
-    N_stages: int = 50           # control horizon length; T = N_stages * sampling_time = 6.0 s
-    n_s: int = 2                  # Runge-Kutta stages per finite element
-    N_finite_elements: int = 1    # finite elements per control stage -- see the module docstring
+    sampling_time: float = 0.05
+    N_stages: int = 100           # control horizon length; T = N_stages * sampling_time = 7.5 s
+    n_s: int = 2                 # Runge-Kutta stages per finite element
+    N_finite_elements: int = 2   # N_FE finite elements per control stage
+    
+    # `nosnoc` homotopy solver settings
+    homotopy_update_slope: float = 0.2      # 0.1
+    N_homotopy: int = 12                    # 100
+    complementarity_tol: float = 1e-6
+    print_level: int = 3
 
-    max_thrust: float = 15.0      # each rotor thrust is constrained to [0, max_thrust]
+    # Simulation settings
+    N_FE_sim: int = 2
+
+    max_thrust: float = 15.0     # each rotor thrust is constrained to [0, max_thrust]
 
     # Both contacts (drone-ground, box-ground, cable) are modeled as perfectly inelastic (e = 0)
     restitution: float = 0.0
@@ -92,11 +101,6 @@ class DroneBoxOCPConfig:
     land_frac: float = 0.2
     guess_trail_mode: str = "diagonal"  # "diagonal" (fits the gap) or "level" (does not, kept for comparison)
 
-    # `nosnoc` homotopy solver settings.
-    homotopy_update_slope: float = 0.2
-    N_homotopy: int = 15
-    complementarity_tol: float = 1e-6
-    print_level: int = 0
 
 
 # ------------------------------------------------------------------ initial guess / reference
@@ -216,6 +220,7 @@ def build_drone_box_model(cfg: DroneBoxConfig, ocp_cfg: DroneBoxOCPConfig, x_ref
     v = ca.SX.sym("v", nx)   # (v_x, v_z, v_pitch, v_bx, v_bz)
     x = ca.vertcat(q, v)
     u = ca.SX.sym("u", nu)   # (f_left, f_right)
+
     pitch = q[2]
     f_left, f_right = u[0], u[1]
 
@@ -226,9 +231,7 @@ def build_drone_box_model(cfg: DroneBoxConfig, ocp_cfg: DroneBoxOCPConfig, x_ref
     Fz_thrust = (f_left + f_right) * ca.cos(pitch)
     torque_thrust = (f_right - f_left) * cfg.d
 
-    # Generalized force excluding contact forces. Only the drone is thrust-actuated
-    # and subject to gravity through its own mass; the box is affected only by gravity and the
-    # cable/ground contact forces.
+    # Generalized force excluding contact forces
     f_v = ca.vertcat(
         Fx_thrust,
         Fz_thrust - cfg.mass_d * cfg.gravity,
@@ -240,6 +243,7 @@ def build_drone_box_model(cfg: DroneBoxConfig, ocp_cfg: DroneBoxOCPConfig, x_ref
     # ------------------------------------------------------------------ contact gap functions
     f_c_ground_drone = q[1]  # p_z >= 0
     f_c_ground_box = q[4]    # b_z >= 0
+    fc_ground = ca.vertcat(f_c_ground_drone, f_c_ground_box)
 
     diff = q[0:2] - q[3:5]
     dist = ca.sqrt(ca.dot(diff, diff) + 1e-12)  # regularized distance, matches the original model
@@ -269,7 +273,7 @@ def build_drone_box_model(cfg: DroneBoxConfig, ocp_cfg: DroneBoxOCPConfig, x_ref
         + (v - v_final).T @ ocp_cfg.Q_terminal @ (v - v_final)
 
     # ------------------------------------------------------------------ bounds / initial state
-    lbu = np.zeros(nu)
+    lbu = np.full(nu, 0)
     ubu = np.full(nu, ocp_cfg.max_thrust)
     x0 = np.concatenate([ocp_cfg.x_init, ocp_cfg.v_init])
 
@@ -279,13 +283,102 @@ def build_drone_box_model(cfg: DroneBoxConfig, ocp_cfg: DroneBoxOCPConfig, x_ref
         x0=x0,
         M=M,
         f_v=f_v,
+        # f_c=f_c_ground,
         f_c=f_c,
         e=ocp_cfg.restitution,
         mu=0.0,  # frictionless contacts
-        g_path=g_path, lbg_path=np.zeros(4), ubg_path=np.inf * np.ones(4),
+        # g_path=g_path, lbg_path=np.zeros(4), ubg_path=np.inf * np.ones(4),
         p_time_var=x_ref, p_time_var_val=x_ref_full[0, :],  # overwritten per stage before solving
         f_q=f_q,
         f_q_T=f_q_T,
         name="drone_box_gap",
+    )
+    return model
+
+    
+def build_drone_box_model_sim(cfg: DroneBoxConfig, ocp_cfg: DroneBoxOCPConfig):
+    """
+    Build the "drone towing a box through a gap" problem as a `nosnoc.model.Cls`.
+
+    Physics:
+        state   x = (q, v), q = (p_x, p_z, pitch, b_x, b_z),
+                            v = (v_x, v_z, v_pitch, v_bx, v_bz)   [n_q = n_v = 5]
+        control u = (f_left, f_right)                             [rotor thrusts >= 0]
+
+        M(q) v_dot = f_v(q, v, u) + J_normal(q) @ lambda_normal
+
+    with M = diag(mass_d, mass_d, inertia, mass_b, mass_b) constant, and three unilateral
+    contacts stacked in `f_c = (f_c_ground_drone, f_c_ground_box, f_c_cable)`:
+
+      * f_c_ground_drone(q) = p_z >= 0, f_c_ground_box(q) = b_z >= 0
+      * f_c_cable(q) = cable_length - ||(p_x,p_z) - (b_x,b_z)|| >= 0 
+
+    Two box-shaped obstacles must be avoided by *both* bodies (4 inequalities total).
+    """
+    nx, nu = cfg.nx, cfg.nu
+
+    # ------------------------------------------------------------------ states / controls
+    q = ca.SX.sym("q", nx)   # (p_x, p_z, pitch, b_x, b_z)
+    v = ca.SX.sym("v", nx)   # (v_x, v_z, v_pitch, v_bx, v_bz)
+    x = ca.vertcat(q, v)
+    u = ca.SX.sym("u", nu)   # (f_left, f_right)
+
+    pitch = q[2]
+    f_left, f_right = u[0], u[1]
+
+    # ------------------------------------------------------------------ rigid body dynamics
+    M = np.diag([cfg.mass_d, cfg.mass_d, cfg.inertia, cfg.mass_b, cfg.mass_b])
+
+    Fx_thrust = -(f_left + f_right) * ca.sin(pitch)
+    Fz_thrust = (f_left + f_right) * ca.cos(pitch)
+    torque_thrust = (f_right - f_left) * cfg.d
+
+    # Generalized force excluding contact forces
+    f_v = ca.vertcat(
+        Fx_thrust,
+        Fz_thrust - cfg.mass_d * cfg.gravity,
+        torque_thrust,
+        0.0,
+        -cfg.mass_b * cfg.gravity,
+    )
+
+    # ------------------------------------------------------------------ contact gap functions
+    f_c_ground_drone = q[1]  # p_z >= 0
+    f_c_ground_box = q[4]    # b_z >= 0
+    fc_ground = ca.vertcat(f_c_ground_drone, f_c_ground_box)
+
+    diff = q[0:2] - q[3:5]
+    dist = ca.sqrt(ca.dot(diff, diff) + 1e-12)  # regularized distance, matches the original model
+    f_c_cable = cfg.cable_length - dist
+
+    f_c = ca.vertcat(f_c_ground_drone, f_c_ground_box, f_c_cable)  # n_c = 3
+
+    # ------------------------------------------------------------------ obstacle-avoidance path constraints
+    cx_b, cz_b, a_b, b_b = ellipse_params_bottom(cfg)
+    cx_t, cz_t, a_t, b_t = ellipse_params_top(cfg)
+    g_path = ca.vertcat(
+        _outside_ellipse_expr(q[0], q[1], cx_b, cz_b, a_b, b_b),  # drone vs. bottom obstacle
+        _outside_ellipse_expr(q[3], q[4], cx_b, cz_b, a_b, b_b),  # box vs. bottom obstacle
+        _outside_ellipse_expr(q[0], q[1], cx_t, cz_t, a_t, b_t),  # drone vs. top obstacle
+        _outside_ellipse_expr(q[3], q[4], cx_t, cz_t, a_t, b_t),  # box vs. top obstacle
+    )
+   
+    # ------------------------------------------------------------------ bounds / initial state
+    lbu = np.full(nu, -ocp_cfg.max_thrust)
+    ubu = np.full(nu, ocp_cfg.max_thrust)
+    x0 = np.concatenate([ocp_cfg.x_init, ocp_cfg.v_init])
+
+    model = nosnoc.model.Cls(
+        x=x,
+        u=u, lbu=lbu, ubu=ubu, u0=ocp_cfg.u_init,
+        x0=x0,
+        M=M,
+        f_v=f_v,
+        # f_c=f_c_ground,
+        f_c=f_c,
+        e=ocp_cfg.restitution,
+        mu=0.0,  # frictionless contacts
+        g_path=g_path, lbg_path=np.zeros(4), ubg_path=np.inf * np.ones(4),
+        name="drone_box_gap_sim",
     )
     return model

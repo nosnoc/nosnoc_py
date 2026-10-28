@@ -14,7 +14,10 @@ sys.path.append(local_path)
 import nosnoc
 
 from drone_cable_model import DroneCableConfig, DroneCableOCPConfig
-from drone_cable_model import build_drone_cable_model, build_reference_trajectory, build_drone_cable_model_sim
+from drone_cable_model import (
+    build_drone_cable_model, build_reference_trajectory, 
+    build_drone_cable_model_sim
+)
 
 from drone_cable_solution import load_solution
 
