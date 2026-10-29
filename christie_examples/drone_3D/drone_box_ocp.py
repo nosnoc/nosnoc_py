@@ -1,7 +1,7 @@
 """
-Build and solve the drone-towing-a-box-through-a-gap OCP with `nosnoc`.
+Build and solve the 3D free-flyer Crazyflie fly-to-point OCP with `nosnoc`.
 
-Run this file directly to solve the OCP and print a summary of the result.
+Run this file directly for a solve-only smoke test.
 """
 import os
 import sys
@@ -13,15 +13,17 @@ sys.path.append(local_path)
 
 import nosnoc
 
-from drone_box_model import (
-    DroneBoxConfig, DroneBoxOCPConfig,
-    build_drone_box_model, build_initial_guess_through_gap,
-    build_drone_box_model_sim,
+from drone_3D_model import (
+    Drone3DConfig,
+    Drone3DOCPConfig,
+    build_drone_3D_model,
+    build_drone_3D_model_sim,
 )
 
-from drone_box_solution import load_solution
+from drone_3D_solution import load_solution
 
-def get_nosnoc_options(ocp_cfg: DroneBoxOCPConfig):
+
+def get_nosnoc_options(ocp_cfg: Drone3DOCPConfig):
     return nosnoc.Options(
         T=ocp_cfg.N_stages * ocp_cfg.sampling_time,     # total time horizon (could give h instead)
         N_stages=ocp_cfg.N_stages,                      # Nb of control intervals
@@ -32,10 +34,8 @@ def get_nosnoc_options(ocp_cfg: DroneBoxOCPConfig):
         use_fesd=True,                                  # Finite elements length become decision variables 
         step_equilibration=nosnoc.StepEquilibrationMode.HEURISTIC_MEAN,                       
         cls_discretization=nosnoc.ClsDiscretization.FESD_J,
-        cross_comp_mode=nosnoc.CrossComplementarityMode.FE_STAGE,   # Should try FE_FE because lighter, but less precise
-
-        # Both bodies start exactly on the ground (p_z = b_z = 0), so the initial state already
-        # sits at the ground contact boundary -- no impact "before time zero" to resolve there.
+        cross_comp_mode=nosnoc.CrossComplementarityMode.FE_STAGE,
+        # Drone starts on the ground (p_z = 0) at the contact boundary.
         no_initial_impacts=True,
         initial_lambda_normal=0.0,
         initial_Lambda_normal=0.0,
@@ -45,7 +45,7 @@ def get_nosnoc_options(ocp_cfg: DroneBoxOCPConfig):
     )
 
 
-def get_solver_options(ocp_cfg: DroneBoxOCPConfig):
+def get_solver_options(ocp_cfg: Drone3DOCPConfig):
     solver_opts = nosnoc.mpccsol.plugins.reg_homotopy.RegHomotopyOptions()
     solver_opts.homotopy_update_slope = ocp_cfg.homotopy_update_slope
     solver_opts.N_homotopy = ocp_cfg.N_homotopy
@@ -54,44 +54,67 @@ def get_solver_options(ocp_cfg: DroneBoxOCPConfig):
     return solver_opts
 
 
-def _apply_initial_guess(solver, opts, x_ref_full: np.ndarray, cfg: DroneBoxConfig):
+def build_straight_line_guess(ocp_cfg: Drone3DOCPConfig, N: int) -> np.ndarray:
     """
-    Warm-start every state decision variable with the hand-threaded through-the-gap guess.
+    Kinematic warm-start: linearly interpolate world position from q_init to
+    q_final; keep the quaternion at identity and velocities at zero.
+
+    Returns an (N+1, n_x) array with x = [q, v] and v = 0.
     """
-    full_state_guess = np.hstack([x_ref_full, np.zeros_like(x_ref_full)])
+    q0 = np.asarray(ocp_cfg.q_init, dtype=float).reshape(-1)
+    qf = np.asarray(ocp_cfg.q_final, dtype=float).reshape(-1)
+    nv = int(np.asarray(ocp_cfg.v_init).size)
+    nq = q0.size
+
+    x_guess = np.zeros((N + 1, nq + nv))
+    for k in range(N + 1):
+        s = k / N
+        q = q0.copy()
+        q[0:3] = (1.0 - s) * q0[0:3] + s * qf[0:3]
+        # Keep a valid unit quaternion (identity from q_neutral / q_init).
+        q[3:7] = q0[3:7]
+        x_guess[k, :nq] = q
+    return x_guess
+
+
+def _apply_initial_guess(solver, opts, x_guess: np.ndarray):
+    """Warm-start every state decision variable with ``x_guess`` (N+1, n_x)."""
     for ii in range(1, opts.N_stages + 1):
         for kk in range(opts.n_s + 1):
-            solver.set("x", (ii, 1, kk), init=full_state_guess[ii, :])
+            solver.set("x", (ii, 1, kk), init=x_guess[ii, :])
 
 
-def solve_drone_box_ocp(cfg: DroneBoxConfig = None, ocp_cfg: DroneBoxOCPConfig = None):
+def solve_drone_3d_ocp(cfg: Drone3DConfig = None, ocp_cfg: Drone3DOCPConfig = None):
     """
-    Build the drone-and-box model + OCP, solve it, and return `(solver, x_ref_full)`
+    Build the free-flyer model + OCP, solve it, and return
+    ``(solver, x_guess, stats)`` where ``x_guess`` is the warm-start trajectory.
     """
-    cfg = cfg or DroneBoxConfig()
-    ocp_cfg = ocp_cfg or DroneBoxOCPConfig()
+    cfg = cfg or Drone3DConfig()
+    ocp_cfg = ocp_cfg or Drone3DOCPConfig()
 
-    # Built before the model since it is also used as the running-cost tracking reference
-    x_ref_full = build_initial_guess_through_gap(cfg, ocp_cfg, ocp_cfg.N_stages)
-
-    model = build_drone_box_model(cfg, ocp_cfg, x_ref_full)
+    model = build_drone_3D_model(cfg, ocp_cfg)
 
     opts = get_nosnoc_options(ocp_cfg)
     solver_opts = get_solver_options(ocp_cfg)
     solver = nosnoc.OcpSolver(model, opts, solver_opts)
 
-    # Feed in the actual per-stage reference (row k for stage k).
-    solver.set_param("p_time_var", (range(1, opts.N_stages + 1),), x_ref_full[1:, :])
-    # _apply_initial_guess(solver, opts, x_ref_full, cfg)
+    x_guess = build_straight_line_guess(ocp_cfg, ocp_cfg.N_stages)
+    _apply_initial_guess(solver, opts, x_guess)
+
+    # Hover thrust as a control warm-start (mg / 4 per rotor).
+    u_hover = (cfg.mass * cfg.gravity / cfg.nu) * np.ones(cfg.nu)
+    for ii in range(1, opts.N_stages + 1):
+        solver.set("u", (ii,), init=u_hover)
 
     stats = solver.solve()
     print(f"Solver converged: {stats['converged']}, "
           f"total wall time: {stats['wall_time_total']:.2f} s")
 
-    return solver, x_ref_full, stats
+    return solver, x_guess, stats
+
 
 # ----------------------------------------------- Simulation ------------------------------------------
-def get_nosnoc_simulation_options(ocp_cfg: DroneBoxOCPConfig):
+def get_nosnoc_simulation_options(ocp_cfg: Drone3DOCPConfig):
     return nosnoc.Options(
         T = 1,
         N_stages=1,                      # Nb of control intervals
@@ -102,14 +125,13 @@ def get_nosnoc_simulation_options(ocp_cfg: DroneBoxOCPConfig):
         use_fesd=True,                                  # Finite elements length become decision variables 
         step_equilibration=nosnoc.StepEquilibrationMode.HEURISTIC_MEAN,                       
         cls_discretization=nosnoc.ClsDiscretization.FESD_J,
-        cross_comp_mode=nosnoc.CrossComplementarityMode.FE_STAGE,   # Should try FE_FE because lighter, but less precise
-        # The drone starts exactly on the ground (p_z = 0), so the initial state already sits at
-        # the ground contact boundary. There is no impact "before time zero" to resolve there.
+        cross_comp_mode=nosnoc.CrossComplementarityMode.FE_STAGE,
         no_initial_impacts=True,
         print_level=ocp_cfg.print_level,
     )
 
-def get_default_integrator_options(ocp_cfg: DroneBoxOCPConfig):
+
+def get_default_integrator_options(ocp_cfg: Drone3DOCPConfig):
     solver_opts = nosnoc.mpccsol.plugins.reg_homotopy.RegHomotopyOptions()
     solver_opts.homotopy_update_slope = ocp_cfg.homotopy_update_slope
     solver_opts.N_homotopy = ocp_cfg.N_homotopy
@@ -119,34 +141,30 @@ def get_default_integrator_options(ocp_cfg: DroneBoxOCPConfig):
         T_sim=ocp_cfg.N_stages * ocp_cfg.sampling_time,
         N_sim=ocp_cfg.N_stages,
         solver_opts=solver_opts,
-        print_level=ocp_cfg.print_level
+        print_level=ocp_cfg.print_level,
     )
 
-def simulate_drone_box_ocp(sol_path, cfg: DroneBoxConfig, ocp_cfg: DroneBoxOCPConfig):
-    
+
+def simulate_drone_3d_ocp(sol_path, cfg: Drone3DConfig = None, ocp_cfg: Drone3DOCPConfig = None):
+    cfg = cfg or Drone3DConfig()
+    ocp_cfg = ocp_cfg or Drone3DOCPConfig()
+
     sol = load_solution(sol_path)
     u_res = np.asarray(sol["u"], dtype=float)
 
-
-    cfg = cfg or DroneBoxConfig()
-    ocp_cfg = ocp_cfg or DroneBoxOCPConfig()
-
-    x0 = np.concatenate([ocp_cfg.x_init, ocp_cfg.v_init])
-    # returns a nosnoc.model.Cls
-    model = build_drone_box_model_sim(cfg, ocp_cfg)
+    x0 = np.asarray(ocp_cfg.x_init, dtype=float).reshape(-1)
+    model = build_drone_3D_model_sim(cfg, ocp_cfg)
     opts = get_nosnoc_simulation_options(ocp_cfg)
     integrator_opts = get_default_integrator_options(ocp_cfg)
 
-    # integrator = nosnoc.FESDIntegrator(model, opts, integrator_opts)
     integrator = nosnoc.Integrator(model, opts, integrator_opts)
     t_sim, x_sim, t_full, x_full = integrator.simulate(x0=x0, u=u_res)
     return t_sim, x_sim
 
 if __name__ == "__main__":
-    # For the full run with a labeled summary and plots, use `run_drone_box_example.py`
-    # instead -- this is just a quick solve-only smoke test.
-    solver, x_ref_full, stats = solve_drone_box_ocp()
+    solver, x_guess, stats = solve_drone_3d_ocp()
     x_res = solver.get("x")
+    ocp_cfg = Drone3DOCPConfig()
     print(f"Objective value: {float(np.asarray(solver.get_objective()).item()):.4f}")
     print(f"Final state: {x_res[-1]}")
-    print(f"Reference/target terminal position: {x_ref_full[-1]}")
+    print(f"Target q_final: {ocp_cfg.q_final}")
