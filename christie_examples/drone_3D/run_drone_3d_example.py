@@ -19,7 +19,7 @@ results_path = os.path.join(local_path, "results")
 os.makedirs(results_path, exist_ok=True)
 
 from drone_3D_model import Drone3DConfig, Drone3DOCPConfig
-from drone_box_ocp import solve_drone_3d_ocp
+from drone_3D_ocp import solve_drone_3d_ocp
 from drone_3D_solution import save_solution, _lambda_time_grid
 import drone_3D_plot as plots
 from drone_3D_visualize import DroneViewer

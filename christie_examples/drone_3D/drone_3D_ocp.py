@@ -31,8 +31,10 @@ def get_nosnoc_options(ocp_cfg: Drone3DOCPConfig):
         n_s=ocp_cfg.n_s,                                # Runge-Kutta stages within each finite element
         rk_scheme=nosnoc.RKScheme.RADAU_IIA,
         # FESD is the adaptive step-size machinery
-        use_fesd=True,                                  # Finite elements length become decision variables 
-        step_equilibration=nosnoc.StepEquilibrationMode.HEURISTIC_MEAN,                       
+        # use_fesd=False makes nosnoc fall back to implicit Euler (n_s=1) for a CLS: first-order
+        # and too inaccurate here (replaying its thrusts misses even a pure climb by ~0.8 m).
+        use_fesd=True,                                  # Finite elements length become decision variables
+        step_equilibration=nosnoc.StepEquilibrationMode.HEURISTIC_MEAN,
         cls_discretization=nosnoc.ClsDiscretization.FESD_J,
         cross_comp_mode=nosnoc.CrossComplementarityMode.FE_STAGE,
         # Drone starts on the ground (p_z = 0) at the contact boundary.
@@ -54,26 +56,49 @@ def get_solver_options(ocp_cfg: Drone3DOCPConfig):
     return solver_opts
 
 
-def build_straight_line_guess(ocp_cfg: Drone3DOCPConfig, N: int) -> np.ndarray:
-    """
-    Kinematic warm-start: linearly interpolate world position from q_init to
-    q_final; keep the quaternion at identity and velocities at zero.
+def _ease(s: float) -> float:
+    """Smooth 0→1 cosine ease (zero derivative at the endpoints)."""
+    s = float(np.clip(s, 0.0, 1.0))
+    return 0.5 * (1.0 - np.cos(np.pi * s))
 
-    Returns an (N+1, n_x) array with x = [q, v] and v = 0.
+
+def build_straight_line_guess(
+    ocp_cfg: Drone3DOCPConfig, N: int, dt: float | None = None,
+) -> np.ndarray:
+    """
+    Kinematic warm-start from q_init to q_final:
+      - eased interpolation of world position (cosine ease)
+      - identity / initial quaternion held fixed
+      - body linear velocity from finite differences of p (ω = 0)
+
+    With identity quaternion, body-frame linear velocity equals world ``dp/dt``.
+
+    Returns an (N+1, n_x) array with x = [q, v].
     """
     q0 = np.asarray(ocp_cfg.q_init, dtype=float).reshape(-1)
     qf = np.asarray(ocp_cfg.q_final, dtype=float).reshape(-1)
     nv = int(np.asarray(ocp_cfg.v_init).size)
     nq = q0.size
+    if dt is None:
+        dt = float(ocp_cfg.sampling_time)
 
     x_guess = np.zeros((N + 1, nq + nv))
     for k in range(N + 1):
-        s = k / N
+        s = _ease(k / N)
         q = q0.copy()
         q[0:3] = (1.0 - s) * q0[0:3] + s * qf[0:3]
-        # Keep a valid unit quaternion (identity from q_neutral / q_init).
         q[3:7] = q0[3:7]
         x_guess[k, :nq] = q
+
+    # Finite-difference world velocities → body linear vel (R = I for identity quat).
+    p = x_guess[:, 0:3]
+    v_lin = np.zeros_like(p)
+    if N >= 1:
+        v_lin[1:-1] = (p[2:] - p[:-2]) / (2.0 * dt)
+        v_lin[0] = (p[1] - p[0]) / dt
+        v_lin[-1] = (p[-1] - p[-2]) / dt
+    x_guess[:, nq:nq + 3] = v_lin
+    # Angular velocity remains zero (columns nq+3 : nq+6).
     return x_guess
 
 
@@ -92,17 +117,22 @@ def solve_drone_3d_ocp(cfg: Drone3DConfig = None, ocp_cfg: Drone3DOCPConfig = No
     cfg = cfg or Drone3DConfig()
     ocp_cfg = ocp_cfg or Drone3DOCPConfig()
 
+    # Ensure hover u0 even if the caller constructed ocp_cfg with zeros.
+    u_hover = (cfg.mass * cfg.gravity / cfg.nu) * np.ones(cfg.nu)
+    ocp_cfg.u_init = np.asarray(u_hover, dtype=float).reshape(-1)
+
     model = build_drone_3D_model(cfg, ocp_cfg)
 
     opts = get_nosnoc_options(ocp_cfg)
     solver_opts = get_solver_options(ocp_cfg)
     solver = nosnoc.OcpSolver(model, opts, solver_opts)
 
-    x_guess = build_straight_line_guess(ocp_cfg, ocp_cfg.N_stages)
+    x_guess = build_straight_line_guess(
+        ocp_cfg, ocp_cfg.N_stages, dt=ocp_cfg.sampling_time,
+    )
     _apply_initial_guess(solver, opts, x_guess)
 
-    # Hover thrust as a control warm-start (mg / 4 per rotor).
-    u_hover = (cfg.mass * cfg.gravity / cfg.nu) * np.ones(cfg.nu)
+    # Hover thrust as a control warm-start (mg / 4 per rotor)
     for ii in range(1, opts.N_stages + 1):
         solver.set("u", (ii,), init=u_hover)
 

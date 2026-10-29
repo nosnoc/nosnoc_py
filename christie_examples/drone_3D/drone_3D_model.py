@@ -55,6 +55,17 @@ def _outside_ellipsoid_expr(pos, cx, cy, cz, a, b, c):
     )
 
 
+def _normalize_quaternion(q):
+    """q = [xyz, quat] with the quaternion projected onto the unit sphere.
+
+    No integrator nosnoc offers here preserves ||quat|| = 1 exactly, so we do NOT
+    impose it as an equality (with implicit Euler that equality forces omega = 0, i.e. the
+    drone can never tilt). Instead every q-dependent term is evaluated at the normalized
+    quaternion, which makes the dynamics independent of the (slowly drifting) norm.
+    """
+    return ca.vertcat(q[0:3], q[3:7] / ca.norm_2(q[3:7]))
+
+
 # ------------------------------------------------------------------ configuration
 
 def load_drone(urdf_path: Path | str | None = None) -> UrdfRobotModel:
@@ -110,15 +121,15 @@ class Drone3DOCPConfig:
     """
     Discretization, cost, initial/target state and solver settings for the tracking OCP.
     """
-    sampling_time: float = 0.15
-    N_stages: int = 50           # control horizon length; T = N_stages * sampling_time = 7.5 s
-    n_s: int = 2                 # Runge-Kutta stages per finite element
-    N_finite_elements: int = 2   # N_FE finite elements per control stage
-    
+    sampling_time: float = 0.1
+    N_stages: int = 50           # control horizon length; T = N_stages * sampling_time = 5 s
+    n_s: int = 2                 # Runge-Kutta stages per finite element (only used with use_fesd=True)
+    N_finite_elements: int = 1   # N_FE finite elements per control stage
+
     # `nosnoc` homotopy solver settings
     homotopy_update_slope: float = 0.2      # 0.1
-    N_homotopy: int = 12                    # 100
-    complementarity_tol: float = 1e-6
+    N_homotopy: int = 10                    # 5 stops at sigma ~ 1e-3, short of complementarity_tol
+    complementarity_tol: float = 1e-4       # 1e-6
     print_level: int = 3
 
     # Simulation settings
@@ -139,17 +150,23 @@ class Drone3DOCPConfig:
         [10.0, 10.0, 10.0, 10.0, 10.0, 10.0]
     ))
     R: np.ndarray = field(default_factory=lambda: np.diag([0.05, 0.05, 0.05, 0.05]))
+    # Running cost on body angular velocity: keeps rotations slow enough for the
+    # discretization to resolve (without it omega reaches ~20 rad/s and the plan is not flyable).
+    W_omega: float = 10.0
+    # Soft pull of ||quat|| towards 1 (replaces the hard equality, see _normalize_quaternion).
+    W_quat_norm: float = 1.0
 
     cfg = Drone3DConfig()
     robot = cfg.robot
     q_init = robot.q_neutral.copy()
     v_init = np.zeros(robot.n_v)
     x_init = np.concatenate([q_init, v_init])
-    u_init = np.zeros(cfg.nu)
+    # Hover thrust (mg/4 per rotor) — better model u0 than zeros against gravity.
+    u_init = (cfg.mass * cfg.gravity / cfg.nu) * np.ones(cfg.nu)
 
     # Fly-to-point target: world position (1, 2, 1), identity quaternion, zero velocity.
     q_final = robot.q_neutral.copy()
-    q_final[0:3] = np.array([1.0, 2.0, 1.0])
+    q_final[0:3] = np.array([0, 2, 1])
     v_final = np.zeros(robot.n_v)
     x_final = np.concatenate([q_final, v_final])
 
@@ -252,19 +269,20 @@ class Drone3DOCPConfig:
 
 def build_drone_3D_model(cfg: Drone3DConfig, ocp_cfg: Drone3DOCPConfig):
     """
-    Build a free-flying 3D Crazyflie CLS that flies to a fixed target pose.
+        Build a free-flying 3D Crazyflie CLS that flies to a fixed target pose.
 
-    Physics:
-        state   x = (q, v),  q in R^7 (xyz + quaternion),  v in R^6 (body twist)
-        control u in R^4     (rotor thrusts along body +z)
-        q_dot = N(q) v
-        M(q) v_dot = f_v(q, v, u) + J_n lambda_n
+        Physics:
+            state   x = (q, v),  q in R^7 (xyz + quaternion),  v in R^6 (body twist)
+            control u in R^4     (rotor thrusts along body +z)
+            q_dot = N(q) v
+            M(q) v_dot = f_v(q, v, u) + J_n lambda_n
 
-    Contacts:
-        f_c = p_z >= 0  (ground)
+        Contacts:
+            f_c = p_z >= 0  (ground)
 
-    Path equality:
-        ||quaternion||^2 - 1 = 0  (via robot.g_unit_norm)
+        Unit quaternion:
+            not imposed as an equality; all q-dependent terms use the normalized
+            quaternion instead (see _normalize_quaternion)
     """
     nu = cfg.nu
     robot = cfg.robot
@@ -274,9 +292,11 @@ def build_drone_3D_model(cfg: Drone3DConfig, ocp_cfg: Drone3DOCPConfig):
     v = robot.v
     x = ca.vertcat(q, v)
     u = ca.SX.sym("u", nu)   # 4 rotor thrusts [N]
+    q_n = _normalize_quaternion(q)
 
     # ------------------------------------------------------------------ rigid body dynamics
-    M = robot.M
+    M = ca.substitute(robot.M, q, q_n)
+    N = ca.substitute(robot.N, q, q_n)
 
     # Actuation wrench in BODY frame (Pinocchio freeflyer convention).
     f_thrust_body = ca.vertcat(0, 0, u[0] + u[1] + u[2] + u[3])
@@ -291,7 +311,7 @@ def build_drone_3D_model(cfg: Drone3DConfig, ocp_cfg: Drone3DOCPConfig):
     tau_ext = ca.vertcat(f_thrust_body, tau_body)  # length n_v = 6
     # Pinocchio bias b(q,v) = Coriolis/centrifugal + gravity.
     # M v_dot + b = tau_ext  =>  f_v = tau_ext - b for nosnoc.
-    b = cpin.nonLinearEffects(robot.casadi_model, robot.casadi_data, q, v)
+    b = cpin.nonLinearEffects(robot.casadi_model, robot.casadi_data, q_n, v)
     f_v = tau_ext - b
 
 
@@ -328,19 +348,17 @@ def build_drone_3D_model(cfg: Drone3DConfig, ocp_cfg: Drone3DOCPConfig):
     #     # clear_box_top,
     # )
 
-    # ------------------------------------------------------------------ path equality: unit quaternion
-    g_path = robot.g_unit_norm
-    lbg_path = np.zeros(g_path.size1())
-    ubg_path = np.zeros(g_path.size1())
-
     # ------------------------------------------------------------------ cost: fly to fixed (q_final, v_final)
     q_ref = ca.DM(ocp_cfg.q_final)
     v_ref = ca.DM(ocp_cfg.v_final)
     u_hover = (cfg.mass * cfg.gravity / nu) * ca.DM.ones(nu)
+    omega = v[3:6]
 
-    f_q = (q - q_ref).T @ ocp_cfg.Q @ (q - q_ref) \
-        + (u - u_hover).T @ ocp_cfg.R @ (u - u_hover)
-    f_q_T = (q - q_ref).T @ ocp_cfg.Q_terminal_q @ (q - q_ref) \
+    f_q = (q_n - q_ref).T @ ocp_cfg.Q @ (q_n - q_ref) \
+        + (u - u_hover).T @ ocp_cfg.R @ (u - u_hover) \
+        + ocp_cfg.W_omega * ca.dot(omega, omega) \
+        + ocp_cfg.W_quat_norm * robot.g_unit_norm ** 2
+    f_q_T = (q_n - q_ref).T @ ocp_cfg.Q_terminal_q @ (q_n - q_ref) \
         + (v - v_ref).T @ ocp_cfg.Q_terminal_v @ (v - v_ref)
 
     # ------------------------------------------------------------------ bounds / initial state
@@ -349,7 +367,7 @@ def build_drone_3D_model(cfg: Drone3DConfig, ocp_cfg: Drone3DOCPConfig):
     x0 = np.asarray(ocp_cfg.x_init, dtype=float).reshape(-1)
 
     model = nosnoc.model.Cls(
-        x=x, q=q, v=v, N=robot.N,
+        x=x, q=q, v=v, N=N,
         u=u, lbu=lbu, ubu=ubu, u0=ocp_cfg.u_init,
         x0=x0,
         # lbx=robot.lbx, ubx=robot.ubx,
@@ -359,7 +377,7 @@ def build_drone_3D_model(cfg: Drone3DConfig, ocp_cfg: Drone3DOCPConfig):
         f_c=f_c_ground_drone,
         e=ocp_cfg.restitution,
         mu=0.0,
-        g_path=g_path, lbg_path=lbg_path, ubg_path=ubg_path,
+        # g_path=g_path, lbg_path=lbg_path, ubg_path=ubg_path,
         f_q=f_q,
         f_q_T=f_q_T,
         name="drone_3d_fly_to_point",
@@ -380,20 +398,23 @@ def build_drone_3D_model_sim(cfg: Drone3DConfig, ocp_cfg: Drone3DOCPConfig):
         Contacts:
             f_c = p_z >= 0  (ground)
 
-        Path equality:
-            ||quaternion||^2 - 1 = 0  (via robot.g_unit_norm)
+        Unit quaternion:
+            not imposed as an equality; all q-dependent terms use the normalized
+            quaternion instead (see _normalize_quaternion)
     """
     nu = cfg.nu
     robot = cfg.robot
-    
+
     # ------------------------------------------------------------------ states / controls
     q = robot.q
     v = robot.v
     x = ca.vertcat(q, v)
     u = ca.SX.sym("u", nu)   # 4 rotor thrusts [N]
+    q_n = _normalize_quaternion(q)
 
     # ------------------------------------------------------------------ rigid body dynamics
-    M = robot.M
+    M = ca.substitute(robot.M, q, q_n)
+    N = ca.substitute(robot.N, q, q_n)
 
     # Actuation wrench in BODY frame (Pinocchio freeflyer convention).
     f_thrust_body = ca.vertcat(0, 0, u[0] + u[1] + u[2] + u[3])
@@ -408,25 +429,20 @@ def build_drone_3D_model_sim(cfg: Drone3DConfig, ocp_cfg: Drone3DOCPConfig):
     tau_ext = ca.vertcat(f_thrust_body, tau_body)  # length n_v = 6
     # Pinocchio bias b(q,v) = Coriolis/centrifugal + gravity.
     # M v_dot + b = tau_ext  =>  f_v = tau_ext - b for nosnoc.
-    b = cpin.nonLinearEffects(robot.casadi_model, robot.casadi_data, q, v)
+    b = cpin.nonLinearEffects(robot.casadi_model, robot.casadi_data, q_n, v)
     f_v = tau_ext - b
 
 
     # ------------------------------------------------------------------ contact gap functions
     f_c_ground_drone = q[2]  # p_z >= 0
 
-    # ------------------------------------------------------------------ path equality: unit quaternion
-    g_path = robot.g_unit_norm
-    lbg_path = np.zeros(g_path.size1())
-    ubg_path = np.zeros(g_path.size1())
-    
     # ------------------------------------------------------------------ bounds / initial state
     lbu = np.zeros(nu)
     ubu = np.full(nu, cfg.max_thrust)
     x0 = np.asarray(ocp_cfg.x_init, dtype=float).reshape(-1)
 
     model = nosnoc.model.Cls(
-        x=x, q=q, v=v, N=robot.N,
+        x=x, q=q, v=v, N=N,
         u=u, lbu=lbu, ubu=ubu, u0=ocp_cfg.u_init,
         x0=x0,
         M=M,
@@ -434,7 +450,6 @@ def build_drone_3D_model_sim(cfg: Drone3DConfig, ocp_cfg: Drone3DOCPConfig):
         f_c=f_c_ground_drone,
         e=ocp_cfg.restitution,
         mu=0.0,
-        g_path=g_path, lbg_path=lbg_path, ubg_path=ubg_path,
         name="drone_3d_fly_to_point_sim",
     )
     return model

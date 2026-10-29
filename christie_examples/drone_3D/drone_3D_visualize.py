@@ -81,6 +81,9 @@ class DroneViewer:
                 f"got shape {q.shape}."
             )
 
+        # The OCP does not keep ||quat|| = 1 exactly (see _normalize_quaternion).
+        q = q.copy()
+        q[3:7] /= np.linalg.norm(q[3:7])
         pin.forwardKinematics(self.model, self.data, q)
         pin.updateGeometryPlacements(
             self.model, self.data, self.visual_model, self.visual_data,
