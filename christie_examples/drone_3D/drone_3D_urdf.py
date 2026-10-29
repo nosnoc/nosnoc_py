@@ -1,8 +1,6 @@
 """
 Load the Crazyflie URDF as a free-flying UrdfRobotModel.
-
-Dynamics / OCP construction will live here later; for now this only wraps
-the URDF layer and points at the local mesh assets.
+this only wraps the URDF layer and points at the local mesh assets.
 """
 from __future__ import annotations
 

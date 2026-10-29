@@ -1,23 +1,39 @@
 """
 Meshcat visualization for the free-flying Crazyflie.
 
-Run:
-    python drone_visualize.py
+Run alone (neutral pose):
+    python drone_3D_visualize.py
 
-Opens a Meshcat URL and shows the drone at its neutral pose (identity
-quaternion at the origin). Press Enter in the terminal to close.
+Or call ``DroneViewer.play`` from the OCP runner to replay a solved trajectory.
 """
 from __future__ import annotations
+
+import time
 
 import numpy as np
 import pinocchio as pin
 from pinocchio.visualize import MeshcatVisualizer
 
-from drone_3D_model import DEFAULT_URDF, load_drone, print_model_summary
+try:
+    import meshcat.geometry as g
+    import meshcat.transformations as tf
+except ImportError:  # meshcat is normally pulled in by pinocchio.visualize
+    g = None
+    tf = None
+
+from drone_3D_model import DEFAULT_URDF, load_drone
+
+
+def print_model_summary(robot) -> None:
+    print(f"URDF:      {robot.urdf_path}")
+    print(f"n_q, n_v:  {robot.n_q}, {robot.n_v}")
+    print(f"q names:   {robot.q_names}")
+    print(f"v names:   {robot.v_names}")
+    print(f"q_neutral: {robot.q_neutral}")
 
 
 class DroneViewer:
-    """Display free-flyer configurations of the Crazyflie in Meshcat."""
+    """Display free-flyer configurations / trajectories of the Crazyflie in Meshcat."""
 
     def __init__(self, robot=None) -> None:
         self.robot = robot if robot is not None else load_drone()
@@ -79,6 +95,79 @@ class DroneViewer:
             )
             world_transform[:3, :3] *= np.asarray(geometry.meshScale, dtype=float)
             self.visualizer.viewer[node_name].set_transform(world_transform)
+
+    def show_target(self, q_final: np.ndarray, radius: float = 0.04) -> None:
+        """Mark the target world position with a small sphere (if meshcat is available)."""
+        if g is None or tf is None:
+            return
+        q_final = np.asarray(q_final, dtype=float).reshape(-1)
+        self.visualizer.viewer["target"].set_object(
+            g.Sphere(radius), g.MeshLambertMaterial(color=0x00aa00),
+        )
+        self.visualizer.viewer["target"].set_transform(
+            tf.translation_matrix(q_final[0:3]),
+        )
+
+    def play(
+        self,
+        q_traj: np.ndarray,
+        dt: float | np.ndarray,
+        *,
+        loop: bool = False,
+        realtime: bool = True,
+    ) -> None:
+        """
+        Replay a configuration trajectory.
+
+        Parameters
+        ----------
+        q_traj :
+            Shape ``(n_frames, n_q)`` or ``(n_q, n_frames)``.
+        dt :
+            Scalar sample period, or per-interval delays of length ``n_frames-1``.
+        """
+        q_traj = np.asarray(q_traj, dtype=float)
+        if q_traj.ndim != 2:
+            raise ValueError("q_traj must be 2-D.")
+        if q_traj.shape[1] == self.model.nq:
+            frames = q_traj
+        elif q_traj.shape[0] == self.model.nq:
+            frames = q_traj.T
+        else:
+            raise ValueError(
+                f"Expected one axis of length n_q={self.model.nq}, got {q_traj.shape}."
+            )
+        if frames.shape[0] < 1 or not np.all(np.isfinite(frames)):
+            raise ValueError("q_traj must contain at least one finite frame.")
+
+        if np.isscalar(dt):
+            delays = np.full(max(frames.shape[0] - 1, 0), float(dt))
+        else:
+            delays = np.asarray(dt, dtype=float).reshape(-1)
+            if delays.shape[0] != frames.shape[0] - 1:
+                raise ValueError(
+                    f"dt array length must be n_frames-1={frames.shape[0] - 1}, "
+                    f"got {delays.shape[0]}."
+                )
+
+        def _once() -> None:
+            start = time.perf_counter()
+            elapsed = 0.0
+            for k in range(frames.shape[0]):
+                if realtime and k > 0:
+                    elapsed += delays[k - 1]
+                    sleep = start + elapsed - time.perf_counter()
+                    if sleep > 0:
+                        time.sleep(sleep)
+                self.display(frames[k])
+
+        try:
+            while True:
+                _once()
+                if not loop:
+                    break
+        except KeyboardInterrupt:
+            print("\nStopped Meshcat playback.")
 
     def close(self) -> None:
         window = self.visualizer.viewer.window

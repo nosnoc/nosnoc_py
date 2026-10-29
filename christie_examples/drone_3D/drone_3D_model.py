@@ -110,8 +110,8 @@ class Drone3DOCPConfig:
     """
     Discretization, cost, initial/target state and solver settings for the tracking OCP.
     """
-    sampling_time: float = 0.05
-    N_stages: int = 100           # control horizon length; T = N_stages * sampling_time = 7.5 s
+    sampling_time: float = 0.15
+    N_stages: int = 50           # control horizon length; T = N_stages * sampling_time = 7.5 s
     n_s: int = 2                 # Runge-Kutta stages per finite element
     N_finite_elements: int = 2   # N_FE finite elements per control stage
     
