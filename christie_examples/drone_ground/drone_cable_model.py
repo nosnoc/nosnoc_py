@@ -74,10 +74,10 @@ class DroneCableOCPConfig:
     """
     Discretization, cost and solver settings for the tracking OCP.
     """
-    sampling_time: float = 0.15
-    N_stages: int = 50           # control horizon length; T = N_stages * sampling_time = 7.5 s
-    n_s: int = 2                 # Runge-Kutta stages per finite element
-    N_finite_elements: int = 2   # N_FE finite elements per control stage
+    sampling_time: float = 0.09
+    N_stages: int = 100           # control horizon length; T = N_stages * sampling_time = 7.5 s
+    n_s: int = 2                  # Runge-Kutta stages per finite element
+    N_finite_elements: int = 2    # N_FE finite elements per control stage
     
     # `nosnoc` homotopy solver settings
     homotopy_update_slope: float = 0.2      # 0.1
@@ -86,7 +86,7 @@ class DroneCableOCPConfig:
     print_level: int = 3
 
     # Simulation settings
-    N_FE_sim: int = 8
+    N_FE_sim: int = 4
 
     max_thrust: float = 15.0     # each rotor thrust is constrained to [0, max_thrust]
 

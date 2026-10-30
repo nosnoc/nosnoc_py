@@ -89,12 +89,12 @@ def solve_drone_cable_ocp(cfg: DroneCableConfig = None, ocp_cfg: DroneCableOCPCo
 def get_nosnoc_simulation_options(ocp_cfg: DroneCableOCPConfig):
     return nosnoc.Options(
         T = 1,
-        N_stages=1,                      # Nb of control intervals
-        N_finite_elements=ocp_cfg.N_FE_sim,    # substeps per control interval for contact resolution
-        n_s=ocp_cfg.n_s,                                # Runge-Kutta stages within each finite element
+        N_stages=1,                             # Nb of control intervals per OCP step
+        N_finite_elements=ocp_cfg.N_FE_sim,     # substeps per control interval for contact resolution
+        n_s=ocp_cfg.n_s,                        # Runge-Kutta stages within each finite element
         rk_scheme=nosnoc.RKScheme.RADAU_IIA,
         # FESD is the adaptive step-size machinery
-        use_fesd=True,                                  # Finite elements length become decision variables 
+        use_fesd=True,                          # Finite elements length become decision variables 
         step_equilibration=nosnoc.StepEquilibrationMode.HEURISTIC_MEAN,                       
         cls_discretization=nosnoc.ClsDiscretization.FESD_J,
         cross_comp_mode=nosnoc.CrossComplementarityMode.FE_STAGE,   # Should try FE_FE because lighter, but less precise
@@ -120,7 +120,6 @@ def get_default_integrator_options(ocp_cfg: DroneCableOCPConfig):
 def simulate_drone_cable_ocp(sol_path, cfg: DroneCableConfig, ocp_cfg: DroneCableOCPConfig):
     
     sol = load_solution(sol_path)
-    x_ref_full = np.asarray(sol["x_ref_full"], dtype=float)
     u_res = np.asarray(sol["u"], dtype=float)
 
 

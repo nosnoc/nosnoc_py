@@ -47,43 +47,36 @@ from drone_cable_model import (
 )
 import drone_cable_plot as plots
 
-
 # =============================================================================
 # MPC configuration
 # =============================================================================
 @dataclass
 class DroneCableMPCConfig:
     """
-    Closed-loop MPC settings.
+        Closed-loop MPC settings.
 
-    Why these defaults (vs the open-loop OCP in ``DroneCableOCPConfig``):
-      - ``N_horizon`` is *shorter* than the open-loop ``N_stages=50``.
-        Each MPC step must finish in reasonable time; a 15-stage CLS-MPCC
-        is already heavy. The cart-pole nosnoc example uses N=10.
-      - ``sampling_time`` matches the open-loop OCP so the mission arc and
-        plant step line up with the existing reference builder.
-      - ``N_mpc`` = number of feedback steps. Default covers the same total
-        time as the open-loop arc (N_mpc * dt ~= 50 * 0.15 = 7.5 s).
-      - ``Q_terminal`` is *stronger* than the open-loop (1,1,1). In receding
-        horizon, a weak terminal cost makes the controller myopic.
-      - ``cross_comp_mode=FE_FE`` (set in options below) is cheaper than
-        ``FE_STAGE``; cart-pole MPC uses FE_FE for the same reason.
+        Why these defaults (vs the open-loop OCP in ``DroneCableOCPConfig``):
+        - ``sampling_time`` matches the open-loop OCP
+        - ``Q_terminal`` is *stronger* than the open-loop (1,1,1). In receding
+            horizon, a weak terminal cost makes the controller myopic.
+        - ``cross_comp_mode=FE_FE`` (set in options below) is cheaper than
+            ``FE_STAGE``; cart-pole MPC uses FE_FE for the same reason.
     """
 
     cfg = DroneCableConfig()
     # Prediction horizon (one OCP solve per feedback step)
-    sampling_time: float = 0.15
-    N_horizon: int = 15
+    sampling_time: float = 0.11
+    N_horizon: int = 17
 
     # Closed-loop length (number of times we call mpc.update)
-    N_mpc: int = 50
+    N_mpc: int = 70
 
     # Discretization inside each prediction / plant step
     n_s: int = 2
     N_finite_elements: int = 2   # prediction OCP
-    N_FE_sim: int = 4            # plant integrator (finer under the same u)
+    N_FE_sim: int = 2            # plant integrator (finer under the same u)
 
-    # Homotopy (keep modest; shift warm-start carries most of the load after step 0)
+    # Homotopy (keep modest; warm-start carries most of the load after step 0)
     homotopy_update_slope: float = 0.2
     N_homotopy: int = 12
     complementarity_tol: float = 1e-6
@@ -104,7 +97,6 @@ class DroneCableMPCConfig:
     u_init = 0.5 * cfg.mass * cfg.gravity * np.ones(cfg.nu)
     arc_height: float = 4.0
 
-
 # =============================================================================
 # Models (local copies -- MPC needs parametric terminal ref)
 # =============================================================================
@@ -114,12 +106,9 @@ def drone_mpc_model(cfg: DroneCableConfig, mpc_cfg: DroneCableMPCConfig):
 
         Differences vs ``build_drone_cable_model`` in drone_cable_model.py:
         - Terminal reference is a **p_global** parameter (updated every MPC step
-            to the end of the sliding window), not a numeric constant baked in at
-            build time.
+        to the end of the sliding window), not a numeric constant baked in at
+        build time.
         - Stage reference remains **p_time_var** (one value per control interval).
-
-        Physics / contacts are identical to the existing free/ground cable model
-        (ground + cable, inelastic, frictionless).
     """
     nx, nu = cfg.nx, cfg.nu
 
@@ -182,7 +171,6 @@ def drone_mpc_model(cfg: DroneCableConfig, mpc_cfg: DroneCableMPCConfig):
         name="drone_free_mpc_prediction",
     )
 
-
 def build_mpc_plant_model(cfg: DroneCableConfig, mpc_cfg: DroneCableMPCConfig):
     """Plant model: same CLS physics, no cost (integrator only)."""
     nx, nu = cfg.nx, cfg.nu
@@ -223,7 +211,6 @@ def build_mpc_plant_model(cfg: DroneCableConfig, mpc_cfg: DroneCableMPCConfig):
         name="drone_free_mpc_plant",
     )
 
-
 # =============================================================================
 # nosnoc Options builders
 # =============================================================================
@@ -262,15 +249,9 @@ def get_mpcc_solver_options(mpc_cfg: DroneCableMPCConfig):
     return solver_opts
 
 def get_plant_options(mpc_cfg: DroneCableMPCConfig) -> nosnoc.Options:
-    """
-    One control interval of the plant, with ``N_FE_sim`` finite elements.
-
-    ``T=1`` here is a placeholder: the integrator advances by
-    ``integrator_opts.h_sim = T_sim / N_sim`` per call (same pattern as the
-    existing open-loop simulation helper).
-    """
+    """One control interval of the plant, with ``N_FE_sim`` finite elements."""
     return nosnoc.Options(
-        T=1,
+        T=1,    # placeholder
         N_stages=1,
         N_finite_elements=mpc_cfg.N_FE_sim,
         n_s=mpc_cfg.n_s,
@@ -282,8 +263,6 @@ def get_plant_options(mpc_cfg: DroneCableMPCConfig) -> nosnoc.Options:
         no_initial_impacts=True,
         print_level=mpc_cfg.print_level,
     )
-
-
 
 # =============================================================================
 # Reference windowing
@@ -300,8 +279,7 @@ def sliding_reference_window(x_ref_mission: np.ndarray, k: int, N_horizon: int):
     x_ref_terminal : (nx,)
         Terminal reference for p_global (end of the window).
 
-    If the window runs past the mission, the last mission knot is held
-    (standard "hold final setpoint" behaviour).
+    If the window runs past the mission, the last mission knot is held.
     """
     x_ref_mission = np.asarray(x_ref_mission, dtype=float)
     n_knots, nx = x_ref_mission.shape
@@ -309,12 +287,10 @@ def sliding_reference_window(x_ref_mission: np.ndarray, k: int, N_horizon: int):
 
     stages = np.zeros((N_horizon, nx))
     for i in range(N_horizon):
-        # Stage i (0-based) tracks mission knot (k + 1 + i), capped at the end.
         idx = min(k + 1 + i, last)
         stages[i, :] = x_ref_mission[idx, :]
     x_ref_terminal = x_ref_mission[min(k + N_horizon, last), :].copy()
     return stages, x_ref_terminal
-
 
 def set_mpc_reference(mpc: nosnoc.rtopt.FullMPC, x_ref_stages: np.ndarray, x_ref_terminal: np.ndarray):
     """Push the sliding window into the FullMPC's underlying OcpSolver."""
@@ -322,6 +298,8 @@ def set_mpc_reference(mpc: nosnoc.rtopt.FullMPC, x_ref_stages: np.ndarray, x_ref
     mpc.ocp_solver.set_param("p_time_var", (range(1, N + 1),), x_ref_stages)
     mpc.ocp_solver.set_param("p_global", (), x_ref_terminal)
 
+# Horizon length does not shrink. The OCP always keeps N_horizon stages. 
+# Near the end, almost the whole window is the final setpoint.
 
 def _last_solve_wall_time(mpc: nosnoc.rtopt.FullMPC) -> float:
     """
@@ -338,7 +316,6 @@ def _last_solve_wall_time(mpc: nosnoc.rtopt.FullMPC) -> float:
     if isinstance(t, (list, tuple, np.ndarray)):
         return float(np.sum(t))
     return float(t)
-
 
 # =============================================================================
 # Build + closed-loop run
@@ -359,7 +336,7 @@ def _build_full_mpc(cfg: DroneCableConfig, mpc_cfg: DroneCableMPCConfig):
         mpcc_solver_opts=solver_opts,
     )
     mpc = nosnoc.rtopt.FullMPC(model, opts, mpc_opts)
-    return model, opts, mpc
+    return mpc
 
 def _build_integrator(cfg: DroneCableConfig, mpc_cfg: DroneCableMPCConfig):
     """
@@ -400,7 +377,7 @@ def run_closed_loop_mpc(
         arc_height=mpc_cfg.arc_height,
     )
 
-    pred_model, pred_opts, mpc = _build_full_mpc(cfg, mpc_cfg)
+    mpc = _build_full_mpc(cfg, mpc_cfg)
     integrator = _build_integrator(cfg, mpc_cfg)
 
     x_last = np.concatenate([mpc_cfg.x_init, mpc_cfg.v_init])
@@ -510,15 +487,94 @@ def save_mpc_results(result: dict, path: str | None = None):
     print(f"Saved {path}")
     return path
 
+def build_taut_cable_circle_trajectory(
+    N: int,
+    nx: int,
+    cfg: DroneCableConfig,
+    start=None,
+    end=None,
+) -> np.ndarray:
+    """
+    Ideal path if the drone stayed on the taut-cable circle
+    ``||p - cable_origin|| = cable_length`` (upper arc), using the same
+    cosine easing in time as the mission reference.
+
+    Pitch is the path-tangent angle from vertical:
+    thrust/body tilt that points along the circle tangent
+    ``(-sin θ, cos θ)`` → ``pitch = atan2(-sin θ, cos θ)``.
+    """
+    if start is None:
+        start = np.array([2.0, 0.0, 0.0])
+    if end is None:
+        end = np.array([-2.0, 0.0, 0.0])
+    start = np.asarray(start, dtype=float).reshape(-1)
+    end = np.asarray(end, dtype=float).reshape(-1)
+
+    cx, cz = np.asarray(cfg.cable_origin, dtype=float).reshape(-1)[:2]
+    L = float(cfg.cable_length)
+
+    # Upper semicircle angles from x-projection (start/end may be inside the
+    # circle while slack). arccos: x=+L → 0, x=-L → pi.
+    def theta_from_x(px):
+        return float(np.arccos(np.clip((px - cx) / L, -1.0, 1.0)))
+
+    theta0 = theta_from_x(start[0])
+    thetaf = theta_from_x(end[0])
+
+    def ease(s):
+        return (1.0 - np.cos(np.pi * np.clip(s, 0.0, 1.0))) / 2.0
+
+    x_circ = np.zeros((N + 1, nx))
+    for k in range(N + 1):
+        s = ease(k / N) if N > 0 else 0.0
+        theta = theta0 + s * (thetaf - theta0)
+        x_circ[k, 0] = cx + L * np.cos(theta)
+        x_circ[k, 1] = cz + L * np.sin(theta)
+        if nx > 2:
+            # Tangent (-sin θ, cos θ); pitch from vertical (0,1).
+            x_circ[k, 2] = np.arctan2(-np.sin(theta), np.cos(theta))
+    return x_circ
+
 def plot_mpc_results(result: dict):
     cfg = result["cfg"]
     mpc_cfg = result["mpc_cfg"]
-    plots.plot_xz_path(
-        result["x"],
-        result["x_ref_mission"],
-        cfg,
-        save_path=os.path.join(results_path, "mpc_xz_path.png"),
+    t = result["t"]
+    x = result["x"]
+    xref = result["x_ref_mission"]
+    N = len(t) - 1
+    x_circle = build_taut_cable_circle_trajectory(
+        N, cfg.nx, cfg, start=mpc_cfg.x_init, end=mpc_cfg.x_final,
     )
+
+    # XZ path with mission ref + taut-cable circle overlay
+    fig_xz, ax_xz = plt.subplots(figsize=(6, 6))
+    ax_xz.plot(xref[:, 0], xref[:, 1], "--", color="tab:purple", label="Mission ref")
+    ax_xz.plot(
+        x_circle[:, 0], x_circle[:, 1], "-.", color="tab:green",
+        linewidth=2, label="Taut cable circle",
+    )
+    ax_xz.plot(x[:, 0], x[:, 1], "-", color="tab:blue", linewidth=2, label="Closed-loop")
+    ax_xz.plot(x[0, 0], x[0, 1], "o", color="black", zorder=5, label="Start")
+    ax_xz.axhline(0.0, color="saddlebrown", linewidth=2, label="Ground")
+    plots._draw_cable_reach(ax_xz, cfg)
+    pad = 0.3
+    xs = np.concatenate([xref[:, 0], x[:, 0], x_circle[:, 0]])
+    zs = np.concatenate([xref[:, 1], x[:, 1], x_circle[:, 1]])
+    cx, cy = cfg.cable_origin
+    ax_xz.set_xlim(min(xs.min(), cx - cfg.cable_length) - pad,
+                   max(xs.max(), cx + cfg.cable_length) + pad)
+    ax_xz.set_ylim(-0.2, max(zs.max(), cy + cfg.cable_length) + pad)
+    ax_xz.set_aspect("equal", adjustable="box")
+    ax_xz.set_xlabel("$p_x$ [m]")
+    ax_xz.set_ylabel("$p_z$ [m]")
+    ax_xz.set_title("MPC path vs mission ref vs taut cable")
+    ax_xz.legend(loc="upper right", fontsize=8)
+    ax_xz.grid(alpha=0.3)
+    fig_xz.tight_layout()
+    path_xz = os.path.join(results_path, "mpc_xz_path.png")
+    fig_xz.savefig(path_xz, dpi=150)
+    print(f"Saved {path_xz}")
+
     # Control grid for step plot: length N_mpc+1 edges
     t_u_edges = np.concatenate([result["t_u"], [result["t"][-1]]])
     plots.plot_thrusts(
@@ -528,25 +584,34 @@ def plot_mpc_results(result: dict):
         save_path=os.path.join(results_path, "mpc_thrusts.png"),
     )
 
-    # Extra: closed-loop position vs mission reference over time
-    t = result["t"]
-    x = result["x"]
-    xref = result["x_ref_mission"]
-    # Align reference knots with state knots (both length N_mpc+1)
+    # Closed-loop vs mission ref vs taut-cable circle over time
     fig, ax = plt.subplots(3, 1, figsize=(8, 7), sharex=True)
     labels = [r"$p_x$", r"$p_z$", r"pitch"]
     for i in range(3):
-        ax[i].plot(t, x[:, i], "-", label="closed-loop")
+        ax[i].plot(t, x[:, i], "-", color="tab:blue", label="closed-loop")
         ax[i].plot(t, xref[:, i], "--", color="tab:purple", label="mission ref")
+        ax[i].plot(
+            t, x_circle[:, i], "-.", color="tab:green",
+            label="taut cable circle",
+        )
         ax[i].set_ylabel(labels[i])
         ax[i].grid(alpha=0.3)
         ax[i].legend(loc="best", fontsize=8)
     ax[-1].set_xlabel("$t$ [s]")
-    ax[0].set_title("MPC closed-loop vs mission reference")
+    ax[0].set_title("MPC: closed-loop vs mission ref vs taut cable circle")
     fig.tight_layout()
     path = os.path.join(results_path, "mpc_state_vs_ref.png")
     fig.savefig(path, dpi=150)
     print(f"Saved {path}")
+    gif_path = os.path.join(results_path, "mpc_flight.gif")
+    plots.animate_flight(
+        result["x"],
+        result["t"],
+        result["x_ref_mission"],
+        cfg,
+        save_path=gif_path,
+        show=False,
+    )
     return fig
 
 def print_design_rationale():
