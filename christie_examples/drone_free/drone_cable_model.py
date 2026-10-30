@@ -79,8 +79,11 @@ class DroneCableOCPConfig:
     """
     Discretization, cost and solver settings for the tracking OCP.
     """
+    cfg = DroneCableConfig()
     sampling_time: float = 0.15
     N_stages: int = 50           # control horizon length; T = N_stages * sampling_time = 7.5 s
+    # sampling_time: float = 0.08
+    # N_stages: int = 100           # control horizon length; T = N_stages * sampling_time = 7.5 s
     n_s: int = 2                 # Runge-Kutta stages per finite element
     N_finite_elements: int = 2   # N_FE finite elements per control stage
     
@@ -107,7 +110,7 @@ class DroneCableOCPConfig:
     x_init: np.ndarray = field(default_factory=lambda: np.array([2.0, 0.0, 0.0]))
     x_final: np.ndarray = field(default_factory=lambda: np.array([-2.0, 0.0, 0.0]))
     v_init: np.ndarray = field(default_factory=lambda: np.array([0.0, 0.0, 0.0]))
-    u_init: np.ndarray = field(default_factory=lambda: np.array([0.0, 0.0]))
+    u_init = 0.5 * cfg.mass * cfg.gravity * np.ones(cfg.nu)
 
 def build_drone_cable_model(cfg: DroneCableConfig, ocp_cfg: DroneCableOCPConfig, x_ref_T_val: np.ndarray):
     """
