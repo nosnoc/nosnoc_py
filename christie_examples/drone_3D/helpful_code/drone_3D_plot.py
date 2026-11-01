@@ -121,19 +121,47 @@ def plot_thrusts(u_res, t_control, max_thrust: float, save_path=None):
     return fig
 
 
-def plot_contacts(t_full, x_full, t_lambda, lambda_normal, save_path=None):
-    """Ground contact: gap $p_z$ vs contact force."""
+def plot_contacts(t_full, x_full, t_lambda, lambda_normal, cable_length: float = 0.43,
+                  save_path=None):
+    """Contacts: drone-ground, box-ground, cable (falls back to drone-ground only)."""
     t_full = np.asarray(t_full, dtype=float)
     x_full = np.asarray(x_full, dtype=float)
     t_lambda = np.asarray(t_lambda, dtype=float)
     lambda_normal = np.asarray(lambda_normal, dtype=float)
 
-    ground_gap = x_full[:, 2]
-    if np.ndim(lambda_normal) > 1:
-        lam = lambda_normal[:, 0]
-    else:
-        lam = lambda_normal
+    n_c = lambda_normal.shape[1] if np.ndim(lambda_normal) > 1 else 1
+    if n_c >= 3 and x_full.shape[1] >= 10:
+        ground_drone_gap = x_full[:, 2]
+        ground_box_gap = x_full[:, 9]
+        diff = x_full[:, 0:3] - x_full[:, 7:10]
+        cable_gap = cable_length - np.linalg.norm(diff, axis=1)
+        panels = [
+            ("Drone-ground", ground_drone_gap, lambda_normal[:, 0], "tab:brown", "tab:red"),
+            ("Box-ground", ground_box_gap, lambda_normal[:, 1], "tab:olive", "tab:red"),
+            ("Cable", cable_gap, lambda_normal[:, 2], "tab:gray", "tab:purple"),
+        ]
+        fig, axes = plt.subplots(3, 1, figsize=(7, 10), sharex=True)
+        for ax, (title, gap, lam, gap_color, lam_color) in zip(axes, panels):
+            ax.plot(t_full, gap, color=gap_color, label="Gap")
+            ax_r = ax.twinx()
+            ax_r.plot(t_lambda, lam, ".", color=lam_color, markersize=3, label="Contact force")
+            ax.set_ylabel("Gap [m]", color=gap_color)
+            ax_r.set_ylabel("Contact force [N]", color=lam_color)
+            ax.set_title(f"{title}: gap vs. contact force")
+            ax.axhline(0.0, color="k", linewidth=0.5)
+            lines, labels = ax.get_legend_handles_labels()
+            lines_r, labels_r = ax_r.get_legend_handles_labels()
+            ax.legend(lines + lines_r, labels + labels_r, loc="upper right", fontsize=8)
+            ax.grid(alpha=0.3)
+        axes[-1].set_xlabel("$t$ [s]")
+        fig.tight_layout()
+        if save_path:
+            fig.savefig(save_path, dpi=150)
+            print(f"Saved {save_path}")
+        return fig
 
+    ground_gap = x_full[:, 2]
+    lam = lambda_normal[:, 0] if np.ndim(lambda_normal) > 1 else lambda_normal
     fig, ax = plt.subplots(figsize=(7, 4))
     ax.plot(t_full, ground_gap, color="tab:brown", label=r"Ground gap $p_z$")
     ax_r = ax.twinx()

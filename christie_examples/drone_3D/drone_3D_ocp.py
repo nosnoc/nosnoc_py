@@ -9,7 +9,9 @@ import sys
 import numpy as np
 
 local_path = os.path.dirname(os.path.realpath(__file__))
+helpful_path = os.path.join(local_path, "helpful_code")
 sys.path.append(local_path)
+sys.path.append(helpful_path)
 
 import nosnoc
 
@@ -18,6 +20,7 @@ from drone_3D_model import (
     Drone3DOCPConfig,
     build_drone_3D_model,
     build_drone_3D_model_sim,
+    build_drone_3D_model_quaternion,
 )
 
 from drone_3D_solution import load_solution
@@ -67,13 +70,14 @@ def build_straight_line_guess(
 ) -> np.ndarray:
     """
     Kinematic warm-start from q_init to q_final:
-      - eased interpolation of world position (cosine ease)
+      - eased interpolation of drone and box world positions
       - identity / initial quaternion held fixed
       - body linear velocity from finite differences of p (ω = 0)
+      - box world velocity from finite differences of box xyz
 
     With identity quaternion, body-frame linear velocity equals world ``dp/dt``.
 
-    Returns an (N+1, n_x) array with x = [q, v].
+    Returns an (N+1, n_q + n_v) array with x = [q, v].
     """
     q0 = np.asarray(ocp_cfg.q_init, dtype=float).reshape(-1)
     qf = np.asarray(ocp_cfg.q_final, dtype=float).reshape(-1)
@@ -88,6 +92,8 @@ def build_straight_line_guess(
         q = q0.copy()
         q[0:3] = (1.0 - s) * q0[0:3] + s * qf[0:3]
         q[3:7] = q0[3:7]
+        if nq >= 10:
+            q[7:10] = (1.0 - s) * q0[7:10] + s * qf[7:10]
         x_guess[k, :nq] = q
 
     # Finite-difference world velocities → body linear vel (R = I for identity quat).
@@ -99,6 +105,15 @@ def build_straight_line_guess(
         v_lin[-1] = (p[-1] - p[-2]) / dt
     x_guess[:, nq:nq + 3] = v_lin
     # Angular velocity remains zero (columns nq+3 : nq+6).
+
+    if nq >= 10 and nv >= 9:
+        b = x_guess[:, 7:10]
+        v_box = np.zeros_like(b)
+        if N >= 1:
+            v_box[1:-1] = (b[2:] - b[:-2]) / (2.0 * dt)
+            v_box[0] = (b[1] - b[0]) / dt
+            v_box[-1] = (b[-1] - b[-2]) / dt
+        x_guess[:, nq + 6:nq + 9] = v_box
     return x_guess
 
 
@@ -122,6 +137,7 @@ def solve_drone_3d_ocp(cfg: Drone3DConfig = None, ocp_cfg: Drone3DOCPConfig = No
     ocp_cfg.u_init = np.asarray(u_hover, dtype=float).reshape(-1)
 
     model = build_drone_3D_model(cfg, ocp_cfg)
+    # model = build_drone_3D_model_quaternion(cfg, ocp_cfg)
 
     opts = get_nosnoc_options(ocp_cfg)
     solver_opts = get_solver_options(ocp_cfg)

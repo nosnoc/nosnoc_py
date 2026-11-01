@@ -1,15 +1,21 @@
 """
 Save / load the 3D free-flyer drone OCP solution as a compressed ``.npz``.
 """
+from __future__ import annotations
+
+import sys
 from pathlib import Path
 
 import numpy as np
 
-from drone_3D_model import Drone3DConfig, Drone3DOCPConfig
-
-LOCAL_PATH = Path(__file__).resolve().parent
-RESULTS_PATH = LOCAL_PATH / "results"
+HELPFUL_PATH = Path(__file__).resolve().parent
+DRONE_3D_PATH = HELPFUL_PATH.parent
+RESULTS_PATH = DRONE_3D_PATH / "results"
 DEFAULT_SOLUTION_PATH = RESULTS_PATH / "drone_ocp_solution.npz"
+
+sys.path.insert(0, str(DRONE_3D_PATH))
+
+from drone_3D_model import Drone3DConfig, Drone3DOCPConfig  # noqa: E402
 
 
 def _lambda_time_grid(solver):

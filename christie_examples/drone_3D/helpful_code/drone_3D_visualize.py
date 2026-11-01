@@ -1,18 +1,29 @@
 """
 Meshcat visualization for the free-flying Crazyflie.
 
-Run alone (neutral pose):
+Run alone (neutral pose)::
+
+    python -m helpful_code.drone_3D_visualize
+
+Or from this folder::
+
     python drone_3D_visualize.py
 
 Or call ``DroneViewer.play`` from the OCP runner to replay a solved trajectory.
 """
 from __future__ import annotations
 
+import sys
 import time
+from pathlib import Path
 
 import numpy as np
 import pinocchio as pin
 from pinocchio.visualize import MeshcatVisualizer
+
+HELPFUL_PATH = Path(__file__).resolve().parent
+DRONE_3D_PATH = HELPFUL_PATH.parent
+sys.path.insert(0, str(DRONE_3D_PATH))
 
 try:
     import meshcat.geometry as g
@@ -21,7 +32,7 @@ except ImportError:  # meshcat is normally pulled in by pinocchio.visualize
     g = None
     tf = None
 
-from drone_3D_model import DEFAULT_URDF, load_drone
+from drone_3D_model import DEFAULT_URDF, load_drone  # noqa: E402
 
 
 def print_model_summary(robot) -> None:

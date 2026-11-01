@@ -14,7 +14,9 @@ import numpy as np
 import matplotlib.pyplot as plt
 
 local_path = os.path.dirname(os.path.realpath(__file__))
+helpful_path = os.path.join(local_path, "helpful_code")
 sys.path.append(local_path)
+sys.path.append(helpful_path)
 results_path = os.path.join(local_path, "results")
 os.makedirs(results_path, exist_ok=True)
 
@@ -30,31 +32,35 @@ def print_summary(solver, cfg: Drone3DConfig, ocp_cfg: Drone3DOCPConfig):
     u_res = np.asarray(solver.get("u"), dtype=float)
     objective = float(np.asarray(solver.get_objective()).item())
 
-    nq = cfg.nx
+    nq = cfg.nq
     q_res = x_res[:, :nq]
     v_res = x_res[:, nq:]
     ground_gap = q_res[:, 2]
+    box_gap = q_res[:, 9]
+    cable_gap = cfg.cable_length - np.linalg.norm(q_res[:, 0:3] - q_res[:, 7:10], axis=1)
     quat_norm = np.linalg.norm(q_res[:, 3:7], axis=1)
     pos_err = np.abs(q_res[-1, 0:3] - ocp_cfg.q_final[0:3])
     quat_err = np.abs(q_res[-1, 3:7] - ocp_cfg.q_final[3:7])
     vel_err = np.abs(v_res[-1] - ocp_cfg.v_final)
 
     print("=" * 70)
-    print("3D FREE-FLYER DRONE -- FLY-TO-POINT OCP RESULT SUMMARY")
+    print("3D DRONE + BOX -- FLY-TO-POINT OCP RESULT SUMMARY")
     print("=" * 70)
     print(f"Horizon:            T = {ocp_cfg.N_stages * ocp_cfg.sampling_time:.2f} s "
           f"({ocp_cfg.N_stages} stages x {ocp_cfg.N_finite_elements} finite elements)")
     print(f"Objective value:    {objective:.4f}")
     print("-" * 70)
     print("Feasibility checks:")
-    print(f"  min ground gap (p_z >= 0):                 {ground_gap.min(): .3e} m")
+    print(f"  min drone ground gap (p_z >= 0):           {ground_gap.min(): .3e} m")
+    print(f"  min box ground gap (b_z >= 0):             {box_gap.min(): .3e} m")
+    print(f"  min cable gap (L - dist >= 0):             {cable_gap.min(): .3e} m")
     print(f"  quaternion norm range:                    "
           f"[{quat_norm.min():.6f}, {quat_norm.max():.6f}]")
     print(f"  rotor thrust range within [0, {cfg.max_thrust:.2f}] N: "
           f"[{u_res.min():.4f}, {u_res.max():.4f}] N")
     print("-" * 70)
     print("Target tracking:")
-    print(f"  q_final (xyz + quat):  {ocp_cfg.q_final}")
+    print(f"  q_final:               {ocp_cfg.q_final}")
     print(f"  final position error:  {pos_err}")
     print(f"  final quat error:      {quat_err}")
     print(f"  final velocity error:  {vel_err}")
@@ -97,6 +103,7 @@ def main():
         lam = solver.get_full("lambda_normal")
         plots.plot_contacts(
             t_full, x_full, _lambda_time_grid(solver), lam,
+            cable_length=cfg.cable_length,
             save_path=os.path.join(results_path, "contacts.png"),
         )
     except Exception as exc:
@@ -104,11 +111,11 @@ def main():
 
     plt.show(block=False)
 
-    # Meshcat replay of the solved free-flyer configurations.
-    q_traj = x_res[:, :cfg.nx]
+    # Meshcat replay of the free-flyer (drone) configurations only — box is not in the URDF.
+    q_traj = x_res[:, :cfg.robot.n_q]
     dt = np.diff(t) if t.size > 1 else np.array([ocp_cfg.sampling_time])
     viewer = DroneViewer(cfg.robot)
-    viewer.show_target(ocp_cfg.q_final)
+    viewer.show_target(ocp_cfg.q_final[:cfg.robot.n_q])
     print("Replaying trajectory in Meshcat (Ctrl+C to stop)...")
     try:
         viewer.play(q_traj, dt, loop=False, realtime=True)

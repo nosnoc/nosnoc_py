@@ -7,7 +7,7 @@ and plots path, position, quaternion, body velocity, and thrusts.
 Run (use your Pinocchio + nosnoc env)::
 
     conda activate pin312
-    python show_drone_3d_warmstart.py
+    python helpful_code/show_drone_3d_warmstart.py
 """
 from __future__ import annotations
 
@@ -18,9 +18,11 @@ import traceback
 import numpy as np
 import matplotlib.pyplot as plt
 
-local_path = os.path.dirname(os.path.realpath(__file__))
-sys.path.append(local_path)
-results_path = os.path.join(local_path, "results", "warmstart")
+helpful_path = os.path.dirname(os.path.realpath(__file__))
+drone_3d_path = os.path.dirname(helpful_path)
+sys.path.append(drone_3d_path)
+sys.path.append(helpful_path)
+results_path = os.path.join(drone_3d_path, "results", "warmstart")
 os.makedirs(results_path, exist_ok=True)
 
 from drone_3D_model import Drone3DConfig, Drone3DOCPConfig

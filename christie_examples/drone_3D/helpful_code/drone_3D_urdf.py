@@ -7,12 +7,13 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-LOCAL_PATH = Path(__file__).resolve().parent
-ASSETS_PATH = LOCAL_PATH / "assets"
+HELPFUL_PATH = Path(__file__).resolve().parent
+DRONE_3D_PATH = HELPFUL_PATH.parent
+ASSETS_PATH = DRONE_3D_PATH / "assets"
 DEFAULT_URDF = ASSETS_PATH / "cf2x.urdf"
 
 # Reuse the existing urdf_layer without modifying it.
-sys.path.append(str(LOCAL_PATH.parent.parent / "urdf_layer"))
+sys.path.append(str(DRONE_3D_PATH.parent.parent / "urdf_layer"))
 
 from urdf_robot_model import UrdfRobotModel  # noqa: E402
 
