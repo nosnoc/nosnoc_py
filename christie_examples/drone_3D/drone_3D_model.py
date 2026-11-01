@@ -123,7 +123,8 @@ class Drone3DOCPConfig:
     sampling_time: float = 0.1
     N_stages: int = 60           # control horizon length; T = N_stages * sampling_time = 5 s
     n_s: int = 2                 # Runge-Kutta stages per finite element (only used with use_fesd=True)
-    N_finite_elements: int = 4   # N_FE finite elements per control stage
+    N_finite_elements: int = 2   # N_FE finite elements per control stage
+    gamma_h: float = 0.5         # FE length bounds: (1-gamma_h) h0 <= h <= (1+gamma_h) h0
 
     # `nosnoc` homotopy solver settings
     homotopy_update_slope: float = 0.2      # 0.1
@@ -163,17 +164,21 @@ class Drone3DOCPConfig:
     # Hover thrust (drone-only mg/4) — cable may go slack, same as planar drone_box.
     u_init = (cfg.mass * cfg.gravity / cfg.nu) * np.ones(cfg.nu)
 
-    # Fly-to-point: drone to (0, 2, 1); box geometric placeholder (zero Q weight).
-    q_final = np.concatenate([robot.q_neutral.copy(), np.array([0.0, 1.7, 0.0])])
+    # Fly-to-point: drone to (0, 2, 1). Box must sit on the cable sphere
+    # (||p-b|| <= L): with pz=1 > L=0.43 the box cannot stay on the ground.
+    q_final = np.concatenate([robot.q_neutral.copy(), np.zeros(3)])
     q_final[0:3] = np.array([0.0, 2.0, 1.0])
+    # Trailing pose: mostly below, leftover length behind in -y (matches flight direction).
+    _L = cfg.cable_length
+    _v_drop = min(0.95 * _L, q_final[2])
+    _h = float(np.sqrt(max(_L**2 - _v_drop**2, 0.0)))
+    q_final[7:10] = np.array([q_final[0], q_final[1] - _h, q_final[2] - _v_drop])
     v_final = np.zeros(cfg.nv)
     x_final = np.concatenate([q_final, v_final])
 
-    # # Shape of the initial-guess/tracking trajectory through the gap
-    # wall_margin: float = 0.05
-    # climb_frac: float = 0.2
-    # land_frac: float = 0.2
-    # guess_trail_mode: str = "diagonal"  # "diagonal" (fits the gap) or "level" (does not, kept for comparison)
+    # Warm-start shape: blend from true endpoints onto a taut trailing cable.
+    climb_frac: float = 0.2
+    land_frac: float = 0.2
 
 # ------------------------------------------------------------------ initial guess / reference
 

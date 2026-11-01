@@ -20,7 +20,7 @@ from drone_3D_model import (
     Drone3DOCPConfig,
     build_drone_3D_model,
     build_drone_3D_model_sim,
-    build_drone_3D_model_quaternion,
+    # build_drone_3D_model_quaternion,
 )
 
 from drone_3D_solution import load_solution
@@ -37,6 +37,11 @@ def get_nosnoc_options(ocp_cfg: Drone3DOCPConfig):
         # use_fesd=False makes nosnoc fall back to implicit Euler (n_s=1) for a CLS: first-order
         # and too inaccurate here (replaying its thrusts misses even a pure climb by ~0.8 m).
         use_fesd=True,                                  # Finite elements length become decision variables
+        # Keep each finite element in [0.5 h0, 1.5 h0]. The default (gamma_h = 1) lets h -> 0;
+        # with N_finite_elements > 1 the KKT system then degenerates (dual infeasibility ~1e11,
+        # IPOPT stalls in the first homotopy step).
+        gamma_h_lb=ocp_cfg.gamma_h,
+        gamma_h_ub=ocp_cfg.gamma_h,
         step_equilibration=nosnoc.StepEquilibrationMode.HEURISTIC_MEAN,
         cls_discretization=nosnoc.ClsDiscretization.FESD_J,
         cross_comp_mode=nosnoc.CrossComplementarityMode.FE_STAGE,
@@ -65,20 +70,69 @@ def _ease(s: float) -> float:
     return 0.5 * (1.0 - np.cos(np.pi * s))
 
 
-def build_straight_line_guess(
-    ocp_cfg: Drone3DOCPConfig, N: int, dt: float | None = None,
+def _box_trail_pose(
+    p_drone: np.ndarray,
+    behind_xy: np.ndarray,
+    cable_length: float,
+    z_floor: float = 0.0,
 ) -> np.ndarray:
     """
-    Kinematic warm-start from q_init to q_final:
-      - eased interpolation of drone and box world positions
-      - identity / initial quaternion held fixed
-      - body linear velocity from finite differences of p (ω = 0)
-      - box world velocity from finite differences of box xyz
+    Place the point-mass box on (or inside) the cable sphere, trailing behind and
+    below the drone. Prefers a taut diagonal; lifts the box off the ground when
+    the drone is higher than ``cable_length`` (otherwise ||p-b|| > L is inevitable
+    with bz = 0).
+    """
+    p = np.asarray(p_drone, dtype=float).reshape(3)
+    L = float(cable_length)
+    behind = np.asarray(behind_xy, dtype=float).reshape(2)
+    n = float(np.linalg.norm(behind))
+    behind = np.array([0.0, -1.0]) if n < 1e-12 else behind / n
 
-    With identity quaternion, body-frame linear velocity equals world ``dp/dt``.
+    # Use as much vertical drop as the floor allows; leftover length goes behind.
+    v_drop = min(max(p[2] - z_floor, 0.0), 0.95 * L)
+    h = float(np.sqrt(max(L**2 - v_drop**2, 0.0)))
+    b = np.array(
+        [p[0] + behind[0] * h, p[1] + behind[1] * h, p[2] - v_drop],
+        dtype=float,
+    )
+
+    if b[2] < z_floor:
+        dz = p[2] - z_floor
+        if dz >= L - 1e-12:
+            # Drone too high for a ground box: hang nearly straight below at length L.
+            b = np.array([p[0], p[1], p[2] - L], dtype=float)
+        else:
+            h_max = float(np.sqrt(max(L**2 - dz**2, 0.0)))
+            b = np.array(
+                [p[0] + behind[0] * h_max, p[1] + behind[1] * h_max, z_floor],
+                dtype=float,
+            )
+
+    # Final projection onto ||p-b|| <= L (numerical safety).
+    diff = p - b
+    dist = float(np.linalg.norm(diff))
+    if dist > L and dist > 1e-12:
+        b = p - (L / dist) * diff
+        b[2] = max(b[2], z_floor)
+    return b
+
+
+def build_straight_line_guess(
+    ocp_cfg: Drone3DOCPConfig,
+    N: int,
+    dt: float | None = None,
+    cfg: Drone3DConfig | None = None,
+) -> np.ndarray:
+    """
+    Kinematic warm-start from q_init to q_final for the drone+box cable system:
+      - eased drone world position; quaternion held at q_init
+      - box trails on a (nearly) taut cable behind+below the drone
+      - short climb/land blends so the guess matches q_init / q_final exactly
+      - velocities from finite differences (ω = 0; identity quat => body v = world dp/dt)
 
     Returns an (N+1, n_q + n_v) array with x = [q, v].
     """
+    cfg = cfg or Drone3DConfig()
     q0 = np.asarray(ocp_cfg.q_init, dtype=float).reshape(-1)
     qf = np.asarray(ocp_cfg.q_final, dtype=float).reshape(-1)
     nv = int(np.asarray(ocp_cfg.v_init).size)
@@ -87,14 +141,51 @@ def build_straight_line_guess(
         dt = float(ocp_cfg.sampling_time)
 
     x_guess = np.zeros((N + 1, nq + nv))
+
+    # Horizontal "behind" direction = opposite of the drone's xy travel.
+    dxy = qf[0:2] - q0[0:2]
+    if float(np.linalg.norm(dxy)) < 1e-9:
+        behind_xy = np.array([0.0, -1.0])
+    else:
+        behind_xy = -dxy / np.linalg.norm(dxy)
+
+    L = float(cfg.cable_length)
+    has_box = nq >= 10
+    N_climb = max(1, int(getattr(ocp_cfg, "climb_frac", 0.2) * N)) if has_box else 0
+    N_land = max(1, int(getattr(ocp_cfg, "land_frac", 0.2) * N)) if has_box else 0
+    if has_box and N_climb + N_land >= N:
+        N_climb = max(1, N // 5)
+        N_land = max(1, N // 5)
+
     for k in range(N + 1):
-        s = _ease(k / N)
+        s = _ease(k / N) if N > 0 else 0.0
         q = q0.copy()
         q[0:3] = (1.0 - s) * q0[0:3] + s * qf[0:3]
         q[3:7] = q0[3:7]
-        if nq >= 10:
-            q[7:10] = (1.0 - s) * q0[7:10] + s * qf[7:10]
+
+        if has_box:
+            b_trail = _box_trail_pose(q[0:3], behind_xy, L, z_floor=0.0)
+            if k <= N_climb:
+                s_b = _ease(k / N_climb)
+                q[7:10] = (1.0 - s_b) * q0[7:10] + s_b * b_trail
+            elif k >= N - N_land:
+                s_b = _ease((k - (N - N_land)) / N_land)
+                q[7:10] = (1.0 - s_b) * b_trail + s_b * qf[7:10]
+            else:
+                q[7:10] = b_trail
+            # Linear blends can leave the cable ball; pull box back onto ||p-b|| <= L.
+            if 0 < k < N:
+                diff = q[0:3] - q[7:10]
+                dist = float(np.linalg.norm(diff))
+                if dist > L and dist > 1e-12:
+                    q[7:10] = q[0:3] - (L / dist) * diff
+                    q[9] = max(q[9], 0.0)
+
         x_guess[k, :nq] = q
+
+    # Force exact endpoints (avoids ease/blend roundoff).
+    x_guess[0, :nq] = q0
+    x_guess[-1, :nq] = qf
 
     # Finite-difference world velocities → body linear vel (R = I for identity quat).
     p = x_guess[:, 0:3]
@@ -106,7 +197,7 @@ def build_straight_line_guess(
     x_guess[:, nq:nq + 3] = v_lin
     # Angular velocity remains zero (columns nq+3 : nq+6).
 
-    if nq >= 10 and nv >= 9:
+    if has_box and nv >= 9:
         b = x_guess[:, 7:10]
         v_box = np.zeros_like(b)
         if N >= 1:
@@ -118,10 +209,20 @@ def build_straight_line_guess(
 
 
 def _apply_initial_guess(solver, opts, x_guess: np.ndarray):
-    """Warm-start every state decision variable with ``x_guess`` (N+1, n_x)."""
+    """
+    Warm-start every state decision variable with ``x_guess`` (N+1, n_x), linearly
+    interpolated across the finite elements of each stage.
+
+    Every finite element must be set: the ones left untouched keep ``model.x0`` (drone and
+    box on the ground), which turns the warm start into a saw-tooth between the guess and
+    the origin and leaves the cable constraint violated by ~2 m.
+    """
     for ii in range(1, opts.N_stages + 1):
-        for kk in range(opts.n_s + 1):
-            solver.set("x", (ii, 1, kk), init=x_guess[ii, :])
+        n_fe = opts.N_finite_elements[ii - 1]
+        for jj in range(1, n_fe + 1):
+            for kk in range(opts.n_s + 1):
+                s = (jj - 1 + kk / opts.n_s) / n_fe
+                solver.set("x", (ii, jj, kk), init=(1.0 - s) * x_guess[ii - 1, :] + s * x_guess[ii, :])
 
 
 def solve_drone_3d_ocp(cfg: Drone3DConfig = None, ocp_cfg: Drone3DOCPConfig = None):
@@ -144,7 +245,7 @@ def solve_drone_3d_ocp(cfg: Drone3DConfig = None, ocp_cfg: Drone3DOCPConfig = No
     solver = nosnoc.OcpSolver(model, opts, solver_opts)
 
     x_guess = build_straight_line_guess(
-        ocp_cfg, ocp_cfg.N_stages, dt=ocp_cfg.sampling_time,
+        ocp_cfg, ocp_cfg.N_stages, dt=ocp_cfg.sampling_time, cfg=cfg,
     )
     _apply_initial_guess(solver, opts, x_guess)
 

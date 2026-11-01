@@ -29,30 +29,42 @@ def _lambda_time_grid(solver):
 
 
 def plot_xyz_path(x_res, q_final=None, save_path=None):
-    """3D spatial path of the free-flyer CoM."""
+    """3D spatial path of the drone (and box, if present in ``x_res``)."""
     x_res = np.asarray(x_res, dtype=float)
     px, py, pz = x_res[:, 0], x_res[:, 1], x_res[:, 2]
+    has_box = x_res.shape[1] >= 10
 
     fig = plt.figure(figsize=(8, 6))
     ax = fig.add_subplot(111, projection="3d")
     ax.plot(px, py, pz, "-", color="tab:blue", linewidth=2, label="Drone path")
-    ax.scatter(px[0], py[0], pz[0], color="black", s=40, label="Start", zorder=5)
+    ax.scatter(px[0], py[0], pz[0], color="black", s=40, label="Drone start", zorder=5)
+    if has_box:
+        bx, by, bz = x_res[:, 7], x_res[:, 8], x_res[:, 9]
+        ax.plot(bx, by, bz, "-", color="tab:orange", linewidth=2, label="Box path")
+        ax.scatter(bx[0], by[0], bz[0], color="saddlebrown", s=40, label="Box start", zorder=5)
     if q_final is not None:
         q_final = np.asarray(q_final, dtype=float).reshape(-1)
         ax.scatter(
             q_final[0], q_final[1], q_final[2],
-            color="tab:green", marker="*", s=120, label="Target", zorder=5,
+            color="tab:green", marker="*", s=120, label="Drone tgt", zorder=5,
         )
+        if has_box and q_final.size >= 10:
+            ax.scatter(
+                q_final[7], q_final[8], q_final[9],
+                color="darkorange", marker="*", s=120, label="Box tgt", zorder=5,
+            )
     # Ground plane hint at z = 0
-    x_span = np.linspace(px.min() - 0.2, px.max() + 0.2, 2)
-    y_span = np.linspace(py.min() - 0.2, py.max() + 0.2, 2)
+    xs = np.concatenate([px, x_res[:, 7]]) if has_box else px
+    ys = np.concatenate([py, x_res[:, 8]]) if has_box else py
+    x_span = np.linspace(xs.min() - 0.2, xs.max() + 0.2, 2)
+    y_span = np.linspace(ys.min() - 0.2, ys.max() + 0.2, 2)
     Xg, Yg = np.meshgrid(x_span, y_span)
     ax.plot_surface(Xg, Yg, np.zeros_like(Xg), alpha=0.15, color="saddlebrown")
 
     ax.set_xlabel("$p_x$ [m]")
     ax.set_ylabel("$p_y$ [m]")
     ax.set_zlabel("$p_z$ [m]")
-    ax.set_title("3D free-flyer path")
+    ax.set_title("3D drone + box path")
     ax.legend(loc="upper left", fontsize=8)
     fig.tight_layout()
     if save_path:
