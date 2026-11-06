@@ -34,10 +34,6 @@ def get_nosnoc_options(ocp_cfg: DroneCableOCPConfig):
         # The drone starts exactly on the ground (p_z = 0), so the initial state already sits at
         # the ground contact boundary. There is no impact "before time zero" to resolve there.
         no_initial_impacts=True,
-        initial_lambda_normal=0.0,
-        initial_Lambda_normal=0.0,
-        initial_y_gap=0.0,
-        initial_Y_gap=0.0,
         print_level=ocp_cfg.print_level,
     )
 
@@ -50,6 +46,15 @@ def get_solver_options(ocp_cfg: DroneCableOCPConfig):
     solver_opts.print_level = ocp_cfg.print_level
     return solver_opts
 
+def get_solver_options_ccopt(ocp_cfg: DroneCableOCPConfig):
+    solver_opts = nosnoc.mpccsol.plugins.ccopt.CCOptOptions()
+    # MadNLP (inner NLP) options, not the old homotopy knobs:
+    solver_opts.madnlp_opts["tol"] = ocp_cfg.complementarity_tol  # or 1e-6
+    # optional, as in cart-pole MPC:
+    # solver_opts.madnlp_opts["linear_solver"] = "Ma27Solver"
+    # solver_opts.ccopt_opts["relaxation_update.TYPE"] = "RolloffRelaxationUpdate"
+    solver_opts.ccopt_opts["print_level"] = ocp_cfg.print_level
+    return solver_opts
 
 def solve_drone_cable_ocp(cfg: DroneCableConfig = None, ocp_cfg: DroneCableOCPConfig = None):
     """
@@ -74,6 +79,7 @@ def solve_drone_cable_ocp(cfg: DroneCableConfig = None, ocp_cfg: DroneCableOCPCo
 
     opts = get_nosnoc_options(ocp_cfg)
     solver_opts = get_solver_options(ocp_cfg)
+    # solver_opts = get_solver_options_ccopt(ocp_cfg)
     solver = nosnoc.OcpSolver(model, opts, solver_opts)
 
     # Feed in the actual per-stage reference (row k for stage k).
