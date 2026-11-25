@@ -34,6 +34,10 @@ def get_nosnoc_options(ocp_cfg: DroneCableOCPConfig):
         # The drone starts exactly on the ground (p_z = 0), so the initial state already sits at
         # the ground contact boundary. There is no impact "before time zero" to resolve there.
         no_initial_impacts=True,
+        initial_lambda_normal=0.0,
+        initial_Lambda_normal=0.0,
+        initial_y_gap=0.0,
+        initial_Y_gap=0.0,
         print_level=ocp_cfg.print_level,
     )
 
@@ -78,8 +82,8 @@ def solve_drone_cable_ocp(cfg: DroneCableConfig = None, ocp_cfg: DroneCableOCPCo
     model = build_drone_cable_model(cfg, ocp_cfg, x_ref_T_val=x_ref_full[-1, :])
 
     opts = get_nosnoc_options(ocp_cfg)
-    solver_opts = get_solver_options(ocp_cfg)
-    # solver_opts = get_solver_options_ccopt(ocp_cfg)
+    # solver_opts = get_solver_options(ocp_cfg)
+    solver_opts = get_solver_options_ccopt(ocp_cfg)
     solver = nosnoc.OcpSolver(model, opts, solver_opts)
 
     # Feed in the actual per-stage reference (row k for stage k).

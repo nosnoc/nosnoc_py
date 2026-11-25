@@ -216,6 +216,10 @@ def _apply_initial_guess(solver, opts, x_guess: np.ndarray):
     Every finite element must be set: the ones left untouched keep ``model.x0`` (drone and
     box on the ground), which turns the warm start into a saw-tooth between the guess and
     the origin and leaves the cable constraint violated by ~2 m.
+
+    Contact forces / gaps are deliberately left at the nosnoc defaults (0): warm-starting
+    them from this kinematic guess (box weight on ground / cable) made the first homotopy
+    step worse (3000 IPOPT iterations without converging vs. ~1800 to converge).
     """
     for ii in range(1, opts.N_stages + 1):
         n_fe = opts.N_finite_elements[ii - 1]

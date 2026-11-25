@@ -126,10 +126,11 @@ class Drone3DOCPConfig:
     N_finite_elements: int = 2   # N_FE finite elements per control stage
     gamma_h: float = 0.5         # FE length bounds: (1-gamma_h) h0 <= h <= (1+gamma_h) h0
 
+    # Try fesd off Ns= 1 NFE = 1 
     # `nosnoc` homotopy solver settings
     homotopy_update_slope: float = 0.2      # 0.1
     N_homotopy: int = 12                    # 5 stops at sigma ~ 1e-3, short of complementarity_tol
-    complementarity_tol: float = 1e-6       # 1e-6
+    complementarity_tol: float = 1e-4       # 1e-6 is infeasible with the box (fails at sigma ~1e-5)
     print_level: int = 3
 
     # Simulation settings
@@ -172,7 +173,7 @@ class Drone3DOCPConfig:
     _L = cfg.cable_length
     _v_drop = min(0.95 * _L, q_final[2])
     _h = float(np.sqrt(max(_L**2 - _v_drop**2, 0.0)))
-    q_final[7:10] = np.array([q_final[0], q_final[1] - _h, q_final[2] - _v_drop])
+    q_final[7:10] = np.array([q_final[0], q_final[1], q_final[2] - cfg.cable_length])
     v_final = np.zeros(cfg.nv)
     x_final = np.concatenate([q_final, v_final])
 

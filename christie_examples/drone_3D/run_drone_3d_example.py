@@ -111,12 +111,12 @@ def main():
 
     plt.show(block=False)
 
-    # Meshcat replay of the free-flyer (drone) configurations only — box is not in the URDF.
-    q_traj = x_res[:, :cfg.robot.n_q]
+    # Meshcat replay: full q = [drone(7), box(3)]; viewer draws box marker + cable.
+    q_traj = x_res[:, :cfg.nq]
     dt = np.diff(t) if t.size > 1 else np.array([ocp_cfg.sampling_time])
-    viewer = DroneViewer(cfg.robot)
-    viewer.show_target(ocp_cfg.q_final[:cfg.robot.n_q])
-    print("Replaying trajectory in Meshcat (Ctrl+C to stop)...")
+    viewer = DroneViewer(cfg.robot, show_box=True, show_cable=True)
+    viewer.show_target(ocp_cfg.q_final)
+    print("Replaying trajectory in Meshcat (drone + box + cable; Ctrl+C to stop)...")
     try:
         viewer.play(q_traj, dt, loop=False, realtime=True)
         try:
@@ -139,3 +139,59 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+# Diagnostic of the drone–box OCP run (N_FE = 2, gamma_h = 0.5, complementarity 
+# tolerance 1e-4, use_fesd=True, sampling_time: float = 0.1, N_stages: int = 60). 
+# The homotopy converged after 7 of its 12 steps (σ from 1 down to 6.4e-5) in 1391s 
+# of wall time. Each IPOPT subproblem ended with Solve_Succeeded,
+#  with NLP residuals between 1e-9 and 5e-7. The cost rose steadily from 66.7 to 80.3 
+# as σ shrank. The complementarity residual equalled σ at every step, which means at 
+# least one contact pair stayed exactly at the relaxation bound throughout. The 
+# physically consistent solution was therefore reached only by forcing σ down, not by 
+# the pairs separating on their own. This is also why the next step (σ ≈ 1.3e-5) in an 
+# earlier run with a 1e-6 tolerance was declared infeasible, with the cost jumping to 824.
+#  Most of the time went to two steps: the first (1837 iterations, about 9 min) and the 
+# third (1663 iterations, about 8 min). The other five took 80–452 iterations each. The final
+# state matches the target closely: the drone ends at (0.000, 2.001, 1.000) against (0, 2, 1),
+#  with a near-identity quaternion (qx ≈ −1.5e-3). The box hangs almost directly below at 
+# (0.000, 1.954, 0.572), on a taut cable (‖p − b‖ = 0.430 m = L). All final velocities are 
+# below 6e-3. The result is a physically plausible, converged trajectory at a complementarity
+# accuracy of 1e-4. Reaching tighter tolerances would require finding which contact stays at
+# the bound, and when.
+
+# -------------------------------------------
+# sigma            compl_res       nlp_res         cost_val        CPU time        iter    status
+# 1.0e+00          1.00e+00        8.04e-09        6.67e+01        589.575161      1837    Solve_Succeeded
+# 2.0e-01          2.00e-01        7.91e-10        6.67e+01        8.133172        80      Solve_Succeeded
+# 4.0e-02          4.00e-02        3.18e-08        6.67e+01        564.168710      1663    Solve_Succeeded
+# 8.0e-03          8.00e-03        4.05e-09        6.78e+01        142.948462      452     Solve_Succeeded
+# 1.6e-03          1.60e-03        2.81e-09        6.98e+01        57.194821       192     Solve_Succeeded
+# 3.2e-04          3.20e-04        8.31e-08        7.18e+01        70.011516       225     Solve_Succeeded
+# 6.4e-05          6.40e-05        5.25e-07        8.03e+01        79.186881       262     Solve_Succeeded
+# Solver converged: True, total wall time: 1511.22 s
+# ======================================================================
+# 3D DRONE + BOX -- FLY-TO-POINT OCP RESULT SUMMARY
+# ======================================================================
+# Horizon:            T = 6.00 s (60 stages x 2 finite elements)
+# Objective value:    80.2602
+# ----------------------------------------------------------------------
+# Feasibility checks:
+#   min drone ground gap (p_z >= 0):            0.000e+00 m
+#   min box ground gap (b_z >= 0):              0.000e+00 m
+#   min cable gap (L - dist >= 0):              1.184e-12 m
+#   quaternion norm range:                    [0.999806, 1.000000]
+#   rotor thrust range within [0, 0.15] N: [0.0000, 0.1500] N
+# ----------------------------------------------------------------------
+# Target tracking:
+#   q_final:               [0.         2.         1.         0.         0.         0.
+#  1.         0.         1.86573254 0.5915    ]
+#   final position error:  [1.83588018e-23 8.66909257e-04 1.65135931e-04]
+#   final quat error:      [1.54945570e-03 2.04899004e-22 1.95338053e-20 1.95391736e-04]
+#   final velocity error:  [7.31678023e-22 1.70993773e-03 1.00211923e-04 1.69889952e-05
+#  1.46931534e-22 3.39156150e-22 5.13039769e-22 5.53390689e-03
+#  5.79296801e-04]
+#   final state x:         [ 1.83588018e-23  2.00086691e+00  9.99834864e-01 -1.54945570e-03
+#   2.04899004e-22  1.95338053e-20  9.99804608e-01 -1.23625448e-21
+#   1.95376218e+00  5.72422724e-01 -7.31678023e-22 -1.70993773e-03
+#   1.00211923e-04  1.69889952e-05 -1.46931534e-22 -3.39156150e-22
+#   5.13039769e-22 -5.53390689e-03  5.79296801e-04]

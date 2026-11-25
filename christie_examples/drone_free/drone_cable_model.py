@@ -81,7 +81,7 @@ class DroneCableOCPConfig:
     """
     cfg = DroneCableConfig()
     sampling_time: float = 0.1
-    N_stages: int = 60           # control horizon length; T = N_stages * sampling_time = 7.5 s
+    N_stages: int = 50           # control horizon length; T = N_stages * sampling_time = 7.5 s
     # sampling_time: float = 0.08
     # N_stages: int = 100           # control horizon length; T = N_stages * sampling_time = 7.5 s
     n_s: int = 2                 # Runge-Kutta stages per finite element
@@ -94,7 +94,7 @@ class DroneCableOCPConfig:
     print_level: int = 3
 
     # Simulation settings
-    N_FE_sim: int = 8
+    N_FE_sim: int = 2
 
 
     max_thrust: float = 15.0     # each rotor thrust is constrained to [0, max_thrust]

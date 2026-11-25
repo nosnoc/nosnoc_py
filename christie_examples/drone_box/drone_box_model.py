@@ -83,7 +83,7 @@ class DroneBoxOCPConfig:
 
     # Running, terminal and control-effort cost weights.
     Q: np.ndarray = field(default_factory=lambda: np.diag([10.0, 10.0, 1.0, 100.0, 100.0]))
-    Q_terminal: np.ndarray = field(default_factory=lambda: np.diag([0.0, 10.0, 10.0, 400.0, 400.0]))
+    Q_terminal: np.ndarray = field(default_factory=lambda: np.diag([10.0, 10.0, 10.0, 400.0, 400.0]))
     R: np.ndarray = field(default_factory=lambda: np.diag([0.05, 0.05]))
 
     x_init: np.ndarray = field(default_factory=lambda: np.array([-3.0, 0.0, 0.0, -2.7, 0.0]))
@@ -92,7 +92,7 @@ class DroneBoxOCPConfig:
 
     # Final drone p_x is irrelevant (Q_terminal's first entry is 0) -- only the box's final
     # position/pitch/velocity are actually targeted; 0.0 there is just a placeholder.
-    x_final: np.ndarray = field(default_factory=lambda: np.array([0.0, 0.0, 0.0, 3.0, 0.0]))
+    x_final: np.ndarray = field(default_factory=lambda: np.array([3.2, 0.0, 0.0, 3.0, 0.0]))
     v_final: np.ndarray = field(default_factory=lambda: np.array([0.0, 0.0, 0.0, 0.0, 0.0]))
 
     # Shape of the initial-guess/tracking trajectory through the gap
