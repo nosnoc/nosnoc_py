@@ -75,7 +75,7 @@ class Cls(Base):
 
         g_impulse = [model.M@(v_post_impact - v_pre_impact) - J_v@self.Lambda_normal]
         g_impulse.append(self.Y_gap - model.f_c)
-
+        
         for ii in range(dims.n_c):
             g_impulse.append(
                 self.P_vn[ii] - self.N_vn[ii]

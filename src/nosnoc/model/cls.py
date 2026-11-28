@@ -23,13 +23,11 @@ class Cls(Base):
     r"""
     A system of rigid bodies with contacts and friction, i.e., a Complementarity Lagrangian System:
         
-          \begin{align*}
-            q_dot = N(q) v \\
-            M(q) v_dot = f_v(q,v) + sum ( J_n^i lambda_n^i + J_t^i lambda_t^i) \\
-            0 &\le \lambda_{\mathrm{n}}^i \perp f_c^i(q) \ge 0 \\
-            0 &= J_{\mathrm{n}}^i(q(t_s))^\top(v(t_s^+) + e^i v(t_s^-))
-                \quad\mathrm{if}\ f_c^i(q(t_s)) = 0\ \mathrm{and}\ J_{\mathrm{n}}^i(q(t_s))^\top v(t_s^-) < 0
-        \end{align*}
+        q_dot = N(q) v
+        M(q) v_dot = f_v(q,v) + sum (J_v^i lambda_n^i + J_t^i lambda_t^i)
+        0 &\le \lambda_{\mathrm{n}}^i \perp f_c^i(q) \ge 0
+        0 &= J_{\mathrm{v}}^i(q(t_s))^\top(v(t_s^+) + e^i v(t_s^-))
+            \quad\mathrm{if}\ f_c^i(q(t_s)) = 0\ \mathrm{and}\ J_{\mathrm{v}}^i(q(t_s))^\top v(t_s^-) < 0
 
     with $i = 1\ldots n_c$. This model is discretized with the FESD-J method.
 
@@ -80,10 +78,7 @@ class Cls(Base):
         if self.q is None and self.v is None:
             # Legacy nq == nv behavior
             if dims.n_x % 2 != 0:
-                raise RuntimeError(
-                    "q and v must be supplied explicitly when nq != nv."
-                )
-
+                raise RuntimeError("q and v must be supplied explicitly when nq != nv.")
             dims.n_q = dims.n_x // 2
             dims.n_v = dims.n_x // 2
             self.q = self.x[0:dims.n_q]
@@ -99,30 +94,15 @@ class Cls(Base):
         else:
             dims.n_q = self.q.size(1)
             dims.n_v = self.v.size(1)
-
             if dims.n_x != dims.n_q + dims.n_v:
-                raise RuntimeError(
-                    f"x must have nq + nv entries, got {dims.n_x}, "
-                    f"expected {dims.n_q + dims.n_v}."
-                )
+                raise RuntimeError(f"x must have nq + nv entries, expected {dims.n_q + dims.n_v}, got {dims.n_x}.")
 
-        # Validate the new Matrix transform N(q) for q_dot
         if self.N is None:
             if dims.n_q != dims.n_v:
-                raise RuntimeError(
-                    "N(q) must be provided when nq != nv."
-                )
-            # If N not provided, assume identity mapping between q_dot and v.
+                raise RuntimeError( "N(q) must be provided when nq != nv.")
             self.N = np.eye(dims.n_q)
-
-        # elif isinstance(self.N, np.ndarray):
-        #     self.N = ca.DM(self.N)
-
         elif self.N.shape != (dims.n_q, dims.n_v):
-            raise RuntimeError(
-                f"N(q) must have shape ({dims.n_q}, {dims.n_v}), "
-                f"got ({self.N.shape[0]}, {self.N.shape[1]})."
-            )
+            raise RuntimeError(f"N(q) must have shape ({dims.n_q}, {dims.n_v}), got ({self.N.shape[0]}, {self.N.shape[1]}).")
 
         if self.f_v.size(1) != dims.n_v or self.f_v.size(2) != 1:
             raise RuntimeError(
@@ -151,10 +131,7 @@ class Cls(Base):
         if self.M is None:
             self.M = np.eye(dims.n_v)
         elif np.any(np.array(self.M.shape) != dims.n_v):
-            raise RuntimeError(
-                f"Inertia matrix M must be {dims.n_v}x{dims.n_v},"
-                f"got {self.M.shape[0]}x{self.M.shape[1]}."
-            )
+            raise RuntimeError(f"Inertia matrix M must be {dims.n_v}x{dims.n_v}, got {self.M.shape[0]}x{self.M.shape[1]}.")
         if self.inv_M is None:
             if isinstance(self.M, np.ndarray):
                 self.inv_M = np.linalg.inv(self.M)
