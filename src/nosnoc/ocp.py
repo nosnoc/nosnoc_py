@@ -171,17 +171,18 @@ class OcpSolver():
         return np.concatenate(t_grid_full)
 
     def get_control_grid(self):
-        h_all = self._fe_lengths()
-        nfe_list = self.opts.N_finite_elements
-        if isinstance(nfe_list, (int, np.integer)):
-            nfe_list = [int(nfe_list)] * self.opts.N_stages
-        t_grid = [0.0]
-        start = 0
-        for nfe in nfe_list:
-            h_sum = float(np.sum(h_all[start:start + nfe]))
-            t_grid.append(t_grid[-1] + h_sum)
-            start += nfe
+        opts = self.opts
 
+        t_grid = [0]
+        for ii in range(1,opts.N_stages+1):
+            if opts.use_fesd and not opts.equidistant_control_grid:
+                h_sum = np.sum(self.dtp.w.h[ii,:].res) 
+            else:
+                h_sum = opts.h_k[ii-1]
+
+            sot = self.dtp._get_stage_sot(ii)
+            h_sum *= sot
+            t_grid.append(t_grid[-1]+h_sum)
         return np.array(t_grid)
 
     def get_objective(self):
