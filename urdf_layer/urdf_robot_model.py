@@ -1,5 +1,3 @@
-"""Minimal URDF-to-CasADi robot model built with Pinocchio."""
-
 from pathlib import Path
 from typing import List, Optional, Tuple, Union
 import xml.etree.ElementTree as ET
@@ -11,32 +9,14 @@ try:
     import pinocchio as pin
     import pinocchio.casadi as cpin
 except ImportError as exc:
-    raise ImportError(
-        "UrdfRobotModel requires Pinocchio with its CasADi bindings."
-    ) from exc
+    raise ImportError("UrdfRobotModel requires Pinocchio with its CasADi bindings.") from exc
 
-# frozen set is an immutable set, so it's faster to iterate over than a list
 SUPPORTED_URDF_JOINT_TYPES = frozenset(
-    {
-        "fixed",
-        "revolute",
-        "continuous",
-        "prismatic",
-        "floating",
-        "planar",
-    }
+    {"fixed", "revolute", "continuous", "prismatic", "floating", "planar",}
 )
-
-# Joints whose configuration includes a unit-norm embedding (quaternion or
-# planar cos/sin). 
-# Scalar URDF position limits must not be applied to those coordinates.
 _MANIFOLD_URDF_TYPES = frozenset({"floating", "planar"})
-# Planar has n_q = 4 [x, y, cos(θ), sin(θ)], I might want to make it 
-# n_q = 3 [x, y, θ] instead, but that would require a custom Pinocchio joint type.
 
 class UrdfRobotModel:
-    """Load a URDF and expose its basic symbolic dynamics."""
-
     def __init__(self, urdf_path: Union[str, Path], *, free_flyer: bool = False):
         self.urdf_path = Path(urdf_path).resolve()
         if not self.urdf_path.is_file():
@@ -54,11 +34,6 @@ class UrdfRobotModel:
                 "free_flyer=True to prepend a free-flying root."
             )
 
-        # Stores a safe default configuration for the robot as a flat NumPy vector.
-        # It's the configuration where the robot is at rest, with all joints at their neutral position.
-        # This is useful for initializating the robot's state, might need it later
-        # Can't just initialize to all zeros because that's not a valid configuration 
-        # for some joints (e.g. floating joints)
         self.q_neutral = np.asarray(
             pin.neutral(self.pinocchio_model), dtype=float
         ).flatten()
@@ -68,18 +43,15 @@ class UrdfRobotModel:
         self.x = ca.vertcat(self.q, self.v)
 
         # Map every entry of q and v to the URDF joint that owns it
-        # Basically if I want to know which joint a particular state belongs to,
-        # I do q_names[index] it will return the joint name
         self.q_names, self.v_names = self._make_coordinate_names()
 
+        # define state bounds
         (
             self.lower_position_limits,
             self.upper_position_limits,
             self.velocity_limits,
             self.effort_limits,
         ) = self._make_limit_vectors()
-        
-        # nosnoc CLS orders its differential state as x = [q, v].
         self.lbx = np.concatenate(
             (self.lower_position_limits, -self.velocity_limits)
         )
@@ -89,31 +61,22 @@ class UrdfRobotModel:
 
         self.unit_constraint_slices = self._make_unit_constraint_slices()
         self.g_unit_norm = self._make_g_unit_norm()
-        # Passes the unit norm constraints as a function of q as a CasADi function
         self.g_unit_norm_fun = ca.Function(
             "g_unit_norm", [self.q], [self.g_unit_norm]
         )
 
-        # Convert the numeric model to a model whose scalar type is CasADi SX.
         self.casadi_model = cpin.Model(self.pinocchio_model)
         self.casadi_data = self.casadi_model.createData()
 
-        # Pinocchio guarantees the upper triangular part of the CRBA result,
-        # while some bindings also populate its lower triangular part.  Keep
-        # only the guaranteed half before mirroring it; otherwise an already
-        # populated off-diagonal entry would be added twice.
         M_raw = cpin.crba(self.casadi_model, self.casadi_data, self.q)
         M_upper = ca.triu(M_raw)
         self.M = M_upper + M_upper.T - ca.diag(ca.diag(M_upper))
         self.M_fun = ca.Function("mass_matrix", [self.q], [self.M])
 
-        # Ambient kinematic map q_dot = N(q) v for nosnoc CLS.
         self.N = self._make_kinematic_map()
         self.N_fun = ca.Function("N", [self.q], [self.N])
 
     def _build_model(self):
-        """Build a model using one unwrapped angle for continuous joints."""
-        # Might want to add unwrapped angle for planar joints later
         
         urdf_tree = ET.parse(self.urdf_path)
         urdf_root = urdf_tree.getroot()
