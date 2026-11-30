@@ -38,18 +38,12 @@ class Gcs(Base):
             self._create_h(ii)
             self._create_xvz(ii)
 
-            
             self.w.lambda_normal[ii,range(1,opts.N_finite_elements[ii-1]+1),range(1,opts.n_s+1)] = Primal(
                 "lambda_normal", dims.n_c, lb=0.0, ub=opts.ub_lambda_normal, init=opts.initial_lambda_normal)
             self.w.y_gap[ii,range(1,opts.N_finite_elements[ii-1]+1),range(1,opts.n_s+rbp+1)] = Primal(
                 "y_gap", dims.n_c, lb=0.0, ub=opts.ub_y_gap, init=opts.initial_y_gap)
 
-        
-            
         self._handle_x_box_constraints()
-
-   
-    
 
     @override
     def _get_rk_stage_z(self, ii, jj, kk):
@@ -146,7 +140,15 @@ class Gcs(Base):
     @override
     def _warmstart_shift(self):
         """Warmstart the current problem by shifting one control interval"""
-        raise NotImplementedError("Shift warmstarting not yet implemented for Gcs")
-
-
-
+        opts = self.opts
+        rbp = self.rbp
+        # iterate control stages
+        for ii in range(1, opts.N_stages+1):
+            # warmstart lambda_normal
+            self.w.lambda_normal[ii,range(1,opts.N_finite_elements[ii-1]+1),range(1,opts.n_s+1)](
+                init=self.w.lambda_normal[next_ii,range(1,opts.N_finite_elements[ii-1]+1),range(1,opts.n_s+1)].res.flatten()
+            )
+            # warmstart y_gap
+            self.w.y_gap[ii,range(1,opts.N_finite_elements[ii-1]+1),range(1,opts.n_s+rbp+1)](
+                init=self.w.y_gap[next_ii,range(1,opts.N_finite_elements[ii-1]+1),range(1,opts.n_s+rbp+1)].res.flatten()
+            )
