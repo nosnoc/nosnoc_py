@@ -136,9 +136,13 @@ class TestShiftWarmstart(unittest.TestCase):
     @parameterized.expand((True,False))
     def test_cls(self,use_fesd):
         """
-        Test Stewart DTP shift warmstart routine.
+        Test CLS DTP shift warmstart routine.
         """
-        opts = disc_default_options(use_fesd=use_fesd)
+        N_stages = 5
+        opts = disc_default_options(
+            use_fesd=use_fesd,
+            N_stages=N_stages,
+        )
         solver_opts = ns.mpccsol.plugins.reg_homotopy.RegHomotopyOptions()
         model = get_disc_model()
 
