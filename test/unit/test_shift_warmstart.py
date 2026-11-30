@@ -182,7 +182,7 @@ class TestShiftWarmstart(unittest.TestCase):
             res = var[N_stages].res
             self.assertTrue(np.allclose(init,res))
 
-    def test_gcs(self,use_fesd):
+    def test_gcs(self):
         """
         Test GCS DTP shift warmstart routine.
         """
