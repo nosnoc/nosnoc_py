@@ -192,7 +192,7 @@ class RegHomotopySolver(MpccsolPlugin):
 
         comp_res = self.comp_res_fun(self.nlp.w.res, self.nlp.p.val).full()[0,0]
         last_stats = self.stats['nlp_stats'][-1]
-        if last_stats['return_status'] in ("Solve_Succeeded", "Solved_to_Acceptable_Level") and comp_res <= self.opts.complementarity_tol:
+        if last_stats['return_status'] in ("Solve_Succeeded", "Solved_To_Acceptable_Level") and comp_res <= self.opts.complementarity_tol:
             self.stats["converged"] = True
         else:
             self.stats["converged"] = False
