@@ -78,7 +78,6 @@ class CCOptSolver(MpccsolPlugin):
         }
         self.stats["ccopt_stats"] = self.solver.stats()
         self.stats["wall_time_total"] = monotonic() - start
-        self.stats["t_wall"] = [self.stats["wall_time_total"]]
         self.stats["converged"] = self.solver.stats()["success"]
         return mpcc_results
 
