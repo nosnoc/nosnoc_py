@@ -31,7 +31,7 @@ class FullMPC(RealtimeOptimizationAlgorithm):
     def _update(self, x0):
         self.ocp_solver.set_x0(x0)
         self.ocp_solver.solve()
-        self.stats.update_solve_time.append(self.ocp_solver.dtp.solver.stats["t_wall"])
+        self.stats.update_solve_time.append(self.ocp_solver.dtp.solver.stats["wall_time_total"])
         self.last_converged = self.ocp_solver.dtp.solver.stats["converged"]
         return self.ocp_solver.dtp.w.u[1].res
 
