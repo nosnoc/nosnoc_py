@@ -26,7 +26,7 @@ class Cls(Base):
    
 
         
-          $ q_dot = Gamma(q) v,   M(q) v_dot = f_v(q,v) + sum (J_n^i lambda_n^i + J_t^i lambda_t^i) 
+          $ q_dot = Gamma(q) v,   M(q) v_dot = f_v(q,v) + sum (J_n^i lambda_n^i + J_t^i lambda_t^i)
           
           $
                           
@@ -83,7 +83,7 @@ class Cls(Base):
     def __backfill(self):
         dims = self.dims
 
-        if self.Gamma is None:   
+        if self.Gamma is None:
             if dims.n_x % 2 != 0:
                 raise RuntimeError(f"The state x of a Cls model must be (q,v) and therefore have an even number of entries, got {dims.n_x}.")
             dims.n_q = dims.n_x//2
