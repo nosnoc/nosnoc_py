@@ -65,12 +65,12 @@ class Cls(Base):
         dims = self.dims
         J_n = model.J_normal
 
-        self.f_x = ca.vertcat(model.v, model.inv_M@(model.f_v + J_n@self.lambda_normal))
+        self.f_x = ca.vertcat(model.Gamma@model.v, model.inv_M@(model.f_v + J_n@self.lambda_normal))
 
         self.g_alg = self.y_gap - model.f_c
 
-        v_post_impact = ca.SX.sym("v_post_impact", dims.n_q)
-        v_pre_impact = ca.SX.sym("v_pre_impact", dims.n_q)
+        v_post_impact = ca.SX.sym("v_post_impact", dims.n_v)
+        v_pre_impact = ca.SX.sym("v_pre_impact", dims.n_v)
 
         g_impulse = [model.M@(v_post_impact - v_pre_impact) - J_n@self.Lambda_normal]
         g_impulse.append(self.Y_gap - model.f_c)
@@ -90,6 +90,7 @@ class Cls(Base):
         self.g_impulse_fun = ca.Function('g_impulse', [model.q, v_post_impact, v_pre_impact, self.z_impulse, model.v_global, model.p], [self.g_impulse])
 
         self.M_fun = ca.Function('M_fun', [model.x], [model.M])
+        self.Gamma_fun = ca.Function('Gamma_fun', [model.x], [model.Gamma])
         self.invM_fun = ca.Function('invM_fun', [model.x], [model.inv_M])
         self.f_c_fun = ca.Function('f_c_fun', [model.x], [model.f_c])
         self.J_normal_fun = ca.Function('J_normal_fun', [model.x], [J_n])
@@ -106,7 +107,7 @@ class Cls(Base):
         # Cls.m, the division lives inside f_x only; contact force is not rescaled in the quadrature and algebraic equations.
         self.h_rescale = ca.SX.sym("h_rescale")
         f_x_rk_expr = ca.vertcat(
-            model.v, model.inv_M@(model.f_v + J_n@(self.lambda_normal/self.h_rescale)))
+            model.Gamma@model.v, model.inv_M@(model.f_v + J_n@(self.lambda_normal/self.h_rescale)))
         p_rk = ca.vertcat(model.u, model.v_global, model.p, self.h_rescale)
 
         self.f_x_rk = ca.Function(
