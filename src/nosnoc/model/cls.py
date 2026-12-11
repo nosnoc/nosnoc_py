@@ -13,7 +13,7 @@ class ClsDims(Dims):
     def __init__(self, parent: BaseDims):
         super().__init__(parent)
         self.n_q = 0 # Number of generalized coordinates.
-        self.n_v = 0 # Number of generalized velocities, equal to n_q.
+        self.n_v = 0 # Number of generalized velocities, equal to n_q unless Gamma is given.
         self.n_c = 0 # Number of possible contacts.
         self.n_t = 0 # Number of tangential directions per contact (0 if frictionless).
         self.n_tangents = 0 # Total number of tangential multipliers, n_t*n_c.
@@ -26,7 +26,7 @@ class Cls(Base):
    
 
         
-          $ q_dot = M(q) v_dot = f_v(q,v) + sum (J_n}^i lambda_n^i + J_t^i lambda_t^i) 
+          $ q_dot = Gamma(q) v,   M(q) v_dot = f_v(q,v) + sum (J_n^i lambda_n^i + J_t^i lambda_t^i) 
           
           $
                           
@@ -48,12 +48,13 @@ class Cls(Base):
                  *,
                  q: Optional[ca.SX] = None, # Generalized coordinates, defaults to the first half of x.
                  v: Optional[ca.SX] = None, # Generalized velocities, defaults to the second half of x.
-                 f_v: ca.SX, # Generalized force, $M(q)\dot{v} = f_v(x)\in\mathbb{R}^{n_q}$.
+                 f_v: ca.SX, # Generalized force, $M(q)\dot{v} = f_v(x)\in\mathbb{R}^{n_v}$.
                  f_c: ca.SX, # Contact gap functions $f_c(q)\in\mathbb{R}^{n_c}$.
                  mu: Optional[float|List[float]|np.ndarray] = None, # Coefficient(s) of friction.
                  e: float|List[float]|np.ndarray, # Coefficient(s) of restitution in $[0,1]$.
                  M: Optional[ca.SX|np.ndarray] = None, # Generalized inertia matrix, may depend on $q$.
                  inv_M: Optional[ca.SX|np.ndarray] = None, # User provided inverse of the inertia matrix.
+                 Gamma: Optional[ca.SX|np.ndarray] = None,#  Kinematic matrix, $\dot{q} = \Gamma(q) v$. Identity if omitted.
                  J_normal: Optional[ca.SX] = None, # Normal contact Jacobian, computed from f_c if omitted.
                  J_tangent: Optional[ca.SX] = None, # Tangent contact Jacobian, required for Conic friction.
                  # Polyhedral tangent Jacobian, required for Polyhedral friction.
@@ -71,6 +72,7 @@ class Cls(Base):
         self.e = e
         self.M = M
         self.inv_M = inv_M
+        self.Gamma = Gamma
         self.friction_exists = False
         self.J_normal = J_normal
         self.J_tangent = J_tangent
@@ -81,23 +83,34 @@ class Cls(Base):
     def __backfill(self):
         dims = self.dims
 
-    
-        if dims.n_x % 2 != 0:
-            raise RuntimeError(f"The state x of a Cls model must be (q,v) and therefore have an even number of entries, got {dims.n_x}.")
-        dims.n_q = dims.n_x//2
-        dims.n_v = dims.n_x//2
+        if self.Gamma is None:   
+            if dims.n_x % 2 != 0:
+                raise RuntimeError(f"The state x of a Cls model must be (q,v) and therefore have an even number of entries, got {dims.n_x}.")
+            dims.n_q = dims.n_x//2
+            dims.n_v = dims.n_x//2
 
-        if self.q is None:
-            self.q = self.x[0:dims.n_q]
-        if self.v is None:
-            self.v = self.x[dims.n_q:]
+            if self.q is None:
+                self.q = self.x[0:dims.n_q]
+            if self.v is None:
+                self.v = self.x[dims.n_q:]
+        else:
+            if self.q is None or self.v is None:
+                raise RuntimeError("With Gamma given, pass q and v explicitly.")
+            dims.n_q = self.q.size1()
+            dims.n_v = self.v.size1()
+            if dims.n_q + dims.n_v != dims.n_x:
+                raise RuntimeError(f"The state x of a Cls model must be (q,v), n_q + n_v = {dims.n_q + dims.n_v}, but n_x = {dims.n_x}.")
+
+        if self.Gamma is None:
+            self.Gamma = np.eye(dims.n_q)
+        elif self.Gamma.shape != (dims.n_q, dims.n_v):
+            raise RuntimeError(f"Gamma must be {dims.n_q}x{dims.n_v}, got {self.Gamma.shape[0]}x{self.Gamma.shape[1]}.")
 
         if self.f_v.size(1) != dims.n_v:
             raise RuntimeError(f"f_v has incorrect dimension, it must have the same dimension as v ({dims.n_v}), got {self.f_v.size(1)}.")
 
         dims.n_c = self.f_c.size(1)
 
-       
         if self.mu is None:
             self.mu = np.zeros(dims.n_c)
         else:
@@ -113,9 +126,9 @@ class Cls(Base):
             raise RuntimeError("The coefficient of restitution e should be in [0,1].")
 
         if self.M is None:
-            self.M = np.eye(dims.n_q)
-        elif np.any(np.array(self.M.shape) != dims.n_q):
-            raise RuntimeError(f"Inertia matrix M must be {dims.n_q}x{dims.n_q}, got {self.M.shape[0]}x{self.M.shape[1]}.")
+            self.M = np.eye(dims.n_v)
+        elif np.any(np.array(self.M.shape) != dims.n_v):
+            raise RuntimeError(f"Inertia matrix M must be {dims.n_v}x{dims.n_v}, got {self.M.shape[0]}x{self.M.shape[1]}.")
         if self.inv_M is None:
             if isinstance(self.M, np.ndarray):
                 self.inv_M = np.linalg.inv(self.M)
@@ -124,9 +137,9 @@ class Cls(Base):
 
         
         if self.J_normal is None:
-            self.J_normal = ca.jacobian(self.f_c, self.q).T
-        elif self.J_normal.size(1) != dims.n_q or self.J_normal.size(2) != dims.n_c:
-            raise RuntimeError(f"J_normal must be a {dims.n_q}x{dims.n_c} matrix, got {self.J_normal.size(1)}x{self.J_normal.size(2)}.")
+            self.J_normal = self.Gamma.T @ ca.jacobian(self.f_c, self.q).T
+        elif self.J_normal.size(1) != dims.n_v or self.J_normal.size(2) != dims.n_c:
+            raise RuntimeError(f"J_normal must be a {dims.n_v}x{dims.n_c} matrix, got {self.J_normal.size(1)}x{self.J_normal.size(2)}.")
 
         # TODO(@stefan) implement the Conic and Polyhedral friction cones. n_t and n_tangents are
         # already laid out the way the friction variables will need them, cf. the MATLAB
