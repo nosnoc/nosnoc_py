@@ -107,6 +107,13 @@ class IntegralRKRepresentation(AbstractRKRepresentation):
             # Evaluate the integral of the polynomial to get the coefficients of the quadrature function
             pint = np.polyint(coeff)
             B[j] = np.polyval(pint, 1.0)
+
+        if n_s == 1 and rk_scheme == RKScheme.RADAU_IIA:
+            # Implicit Euler evaluates the running cost only at the stage point.
+            # Integrating the state basis on [0, 1] gives trapezoidal weights,
+            # but the initial point is not a quadrature evaluation point.
+            B[0] = 0.0
+            B[1] = 1.0
         return B.round(12), C.round(12), D.round(12), tau_root
 
 
