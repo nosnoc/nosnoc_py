@@ -9,7 +9,7 @@ from matplotlib.patches import Polygon
 import nosnoc
 from nosnoc.model import GrowthDistancePair2D, stack_growth_distances
 
-from peg_in_hole_2d_cls import (solve_tau_homotopy, T, N_STAGES, TAU, U_MAX, Q0, Q_REF, PEG, ENVIRONMENT,
+from peg_in_hole_2d_cls import (get_solver_options, solve_homotopy, T, N_STAGES, TAU, PREPRINT, PREPRINT_TAU_1, U_MAX, Q0, Q_REF, PEG, ENVIRONMENT,
                             get_default_options, _world_vertices, _fe_end_states)
 
 # Impedance law of Dietz et al. (preprint, Sec. V-A) in 2D, the reference x_r = (q_r, v_r) is a kinematic
@@ -28,7 +28,7 @@ def impedance_spring(q_r, q_c):
     return ca.vertcat(K_T*(q_r[:2] - q_c[:2]), K_R*ca.sin(q_r[2] - q_c[2]))
 
 
-def peg_in_hole_model():
+def peg_in_hole_model(relaxed_lp=True, tau0=TAU):
     q_c = ca.SX.sym("q_c", 3)
     v_c = ca.SX.sym("v_c", 3)
     q_r = ca.SX.sym("q_r", 3)
@@ -38,7 +38,7 @@ def peg_in_hole_model():
     gd = stack_growth_distances([
         GrowthDistancePair2D(PEG, q_c[:2], q_c[2], P_env, rho_env, 0.0, q_c, tau, name=f"gd{k}")
         for k, (P_env, rho_env) in enumerate(ENVIRONMENT)
-    ])
+    ], relaxed=relaxed_lp)
 
     model = nosnoc.model.Cls(
         x=ca.vertcat(q_c, v_c, q_r),
@@ -50,9 +50,9 @@ def peg_in_hole_model():
         f_c=gd.f_c,
         J_normal=gd.J_normal,
         M=np.diag([MASS, MASS, INERTIA]),
-        z=gd.z, z0=gd.initial_guess(Q0, TAU), lbz=gd.lbz, ubz=gd.ubz,
+        z=gd.z, z0=gd.initial_guess(Q0, tau0), lbz=gd.lbz, ubz=gd.ubz,
         g_z=gd.g_z, lbg_z=gd.lbg_z, ubg_z=gd.ubg_z,
-        p_global=tau, p_global_val=TAU,
+        p_global=tau, p_global_val=tau0,
         g_path=ca.sumsqr(u), ubg_path=U_MAX**2,
         f_q=ca.sumsqr(u),
         f_q_T=1e4*ca.sumsqr(ca.vertcat(q_c - Q_REF, v_c)) + 1e2*ca.sumsqr(q_r - Q_REF),
@@ -60,17 +60,16 @@ def peg_in_hole_model():
     return model, gd
 
 
-def solve_ocp(opts=None):
+def solve_ocp(opts=None, preprint=PREPRINT):
     if opts is None:
         opts = get_default_options()
 
-    solver_opts = nosnoc.mpccsol.plugins.reg_homotopy.RegHomotopyOptions()
-    # The METIS ordering of the bundled MUMPS crashes (malloc abort) on the FESD-J problem, use AMD instead.
-    solver_opts.opts_casadi_nlp["ipopt"]["mumps_pivot_order"] = 0
-    model, gd = peg_in_hole_model()
-    solver = nosnoc.OcpSolver(model, opts, solver_opts)
-
-    solve_tau_homotopy(solver)
+    if preprint:
+        model, gd = peg_in_hole_model(relaxed_lp=False, tau0=PREPRINT_TAU_1)
+    else:
+        model, gd = peg_in_hole_model()
+    solver = nosnoc.OcpSolver(model, opts, get_solver_options())
+    solve_homotopy(solver, preprint)
 
     return solver, gd
 

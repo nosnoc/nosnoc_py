@@ -1,0 +1,24 @@
+\begin{table}[tbp]
+  \centering
+  \caption{CLS and PDS solved with IPOPT and CCOpt. Iterations and solve time $\tilde t$ are medians over the 8 initial poses, $\bar t$ is the mean solve time; both only count the time spent in the solver calls, without the construction of the problem. FESD off: implicit Euler ($n_{\mathrm{s}} = 1$) with $N_{\mathrm{FE}} = 4$, FESD on: $n_{\mathrm{s}} = 2$ with $N_{\mathrm{FE}} = 2$, so that both use the same number of stage points. $n_w$: number of variables, $n_{\mathrm{comp}}$: number of complementarity pairs.}
+  \label{tab:peg_in_hole_solver_comparison}
+  \ra{1.2}
+  \small
+  \begin{tabular}{@{}llrrrlrrrc@{}}
+    \toprule
+    Model & FESD & $N_{\mathrm{FE}}$ & $n_w$ & $n_{\mathrm{comp}}$ & Solver & Iter. & $\tilde t$ [s] & $\bar t$ [s] & Success \\
+    \midrule
+    CLS & off & 4 & 14759 & 480 & IPOPT & 2371 & 25.8 & 29.9 & 8/8 \\
+    & & & & & CCOpt & 5372 & 50.7 & 71.0 & 6/8 \\
+    \addlinespace
+    CLS & on & 2 & 15319 & 720 & IPOPT & 1116 & 16.7 & 25.7 & 8/8 \\
+    & & & & & CCOpt & 4759 & 74.5 & 72.3 & 5/8 \\
+    \addlinespace
+    PDS & off & 4 & 13316 & 480 & IPOPT & 935 & 7.6 & 9.6 & 8/8 \\
+    & & & & & CCOpt & 2474 & 24.3 & 24.0 & 8/8 \\
+    \addlinespace
+    PDS & on & 2 & 13396 & 240 & IPOPT & 691 & 6.3 & 9.5 & 8/8 \\
+    & & & & & CCOpt & 1920 & 20.4 & 23.5 & 8/8 \\
+    \bottomrule
+  \end{tabular}
+\end{table}

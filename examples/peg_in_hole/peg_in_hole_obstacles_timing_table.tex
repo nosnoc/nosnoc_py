@@ -1,0 +1,17 @@
+\begin{table}[t]
+\centering
+\caption{Wall time breakdown for the peg-in-hole OCP with two additional obstacles ($n_c = 5$ contact pairs, $N \times N_\mathrm{FE} = 40 \times 2$, $T = 8$), solved with IPOPT~3.14.19 and MA27 in the preprint homotopy (5 NLP solves), starting from the same waypoint initial guess. Times are summed over all NLP solves, percentages are relative to the total NLP wall time $t_\mathrm{NLP}$; the time spent outside IPOPT is below $1.2\,\%$ and omitted. FESD uses $n_s = 2$ and FE--FE cross complementarity.}
+\label{tab:peg_in_hole_obstacles_timing}
+\small
+\begin{tabular}{llrrrrllllr}
+\toprule
+Model & FESD & $n_w$ & $n_\mathrm{comp}$ & Iter. & $t_\mathrm{NLP}$ [s] & Factorization [s] & Back solve [s] & Func.\ eval.\ [s] & Rest of IPOPT [s] & ms/iter. \\
+\midrule
+CLS & off & 12173 & 400 & 1409 & 10.23 & 6.73 (66\,\%) & 0.63 (6\,\%) & 0.93 (9\,\%) & 1.90 (19\,\%) & 7.3 \\
+CLS & on & 25293 & 1200 & 4601 & 115.11 & 83.88 (73\,\%) & 6.03 (5\,\%) & 8.45 (7\,\%) & 16.69 (15\,\%) & 25.0 \\
+\addlinespace
+PDS & off & 11450 & 400 & 428 & 2.39 & 1.39 (58\,\%) & 0.17 (7\,\%) & 0.25 (11\,\%) & 0.54 (23\,\%) & 5.6 \\
+PDS & on & 22730 & 400 & 507 & 6.37 & 3.77 (59\,\%) & 0.51 (8\,\%) & 0.70 (11\,\%) & 1.34 (21\,\%) & 12.6 \\
+\bottomrule
+\end{tabular}
+\end{table}

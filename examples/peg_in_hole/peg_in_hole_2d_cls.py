@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 import numpy as np
@@ -22,6 +23,7 @@ Q0 = np.array([2.0, 3.3, -np.pi/4])
 Q_REF = np.array([2.0, -1.0, 0.0])
 PREPRINT = False  # simultaneous tau/sigma homotopy and lambda*y = tau, cf. Dietz et al., Sec. V-D
 CCOPT = False # requires the activated env_ccopt (libMad on DYLD_LIBRARY_PATH)
+LINEAR_SOLVER = "mumps"  # "ma27" requires the activated env_ccopt (HSL via JULIA_HSL_LIBRARY_PATH)
 
 PEG = Polytope2D.box(1.0, 2.0)
 OCTAGON = Polytope2D.regular(8, 1.0/np.cos(np.pi/8), angle_offset=-np.pi/8)  # apothem 1, vertical faces
@@ -34,7 +36,9 @@ ENVIRONMENT = [
 ENV_NAMES = ["left octagon", "right octagon", "floor"]
 
 
-def peg_in_hole_model(relaxed_lp=True, tau0=TAU):
+def peg_in_hole_model(relaxed_lp=True, tau0=TAU, environment=None, q0=None):
+    environment = ENVIRONMENT if environment is None else environment
+    q0 = Q0 if q0 is None else q0
     q = ca.SX.sym("q", 3)
     v = ca.SX.sym("v", 3)
     u = ca.SX.sym("u", 3)
@@ -42,20 +46,20 @@ def peg_in_hole_model(relaxed_lp=True, tau0=TAU):
 
     gd = stack_growth_distances([
         GrowthDistancePair2D(PEG, q[:2], q[2], P_env, rho_env, 0.0, q, tau, name=f"gd{k}")
-        for k, (P_env, rho_env) in enumerate(ENVIRONMENT)
+        for k, (P_env, rho_env) in enumerate(environment)
     ], relaxed=relaxed_lp)
     x_ref = np.concatenate([Q_REF, np.zeros(3)])
 
     model = nosnoc.model.Cls(
         x=ca.vertcat(q, v),
         u=u,
-        x0=np.concatenate([Q0, np.zeros(3)]),
+        x0=np.concatenate([q0, np.zeros(3)]),
         f_v=u,
         e=0,
         f_c=gd.f_c,
         J_normal=gd.J_normal,
         M=np.diag([1.0, 1.0, (1.0**2 + 2.0**2)/12]),
-        z=gd.z, z0=gd.initial_guess(Q0, tau0), lbz=gd.lbz, ubz=gd.ubz,
+        z=gd.z, z0=gd.initial_guess(q0, tau0), lbz=gd.lbz, ubz=gd.ubz,
         g_z=gd.g_z, lbg_z=gd.lbg_z, ubg_z=gd.ubg_z,
         p_global=tau, p_global_val=tau0,
         g_path=ca.sumsqr(u), ubg_path=U_MAX**2,
@@ -78,29 +82,40 @@ def get_default_options(**kwargs) -> nosnoc.Options:
     return nosnoc.Options(**(default_args | kwargs))
 
 
-def solve_ocp(opts=None):
-    if opts is None:
-        opts = get_default_options()
-
+def get_solver_options():
     if CCOPT:
         solver_opts = nosnoc.mpccsol.plugins.ccopt.CCOptOptions()
         solver_opts.madnlp_opts["linear_solver"] = "Ma27Solver"
         solver_opts.madnlp_opts["tol"] = 1e-6
         solver_opts.madnlp_opts["max_iter"] = 3000
+        return solver_opts
+    solver_opts = nosnoc.mpccsol.plugins.reg_homotopy.RegHomotopyOptions()
+    ipopt = solver_opts.opts_casadi_nlp["ipopt"]
+    if LINEAR_SOLVER == "ma27":
+        for key in ("mumps_pivtol", "mumps_permuting_scaling"):
+            ipopt.pop(key)
+        ipopt.update(linear_solver="ma27",
+                     hsllib=os.path.join(os.environ["JULIA_HSL_LIBRARY_PATH"], "libhsl.dylib"))
     else:
-        solver_opts = nosnoc.mpccsol.plugins.reg_homotopy.RegHomotopyOptions()
         # The METIS ordering of the bundled MUMPS crashes (malloc abort) on the FESD-J problem, use AMD instead.
-        solver_opts.opts_casadi_nlp["ipopt"]["mumps_pivot_order"] = 0
-    if PREPRINT:
+        ipopt["mumps_pivot_order"] = 0
+    return solver_opts
+
+
+def solve_homotopy(solver, preprint):
+    return solve_preprint_homotopy(solver) if preprint else solve_tau_homotopy(solver)
+
+
+def solve_ocp(opts=None, preprint=PREPRINT):
+    if opts is None:
+        opts = get_default_options()
+
+    if preprint:
         model, gd = peg_in_hole_model(relaxed_lp=False, tau0=PREPRINT_TAU_1)
     else:
         model, gd = peg_in_hole_model()
-    solver = nosnoc.OcpSolver(model, opts, solver_opts)
-
-    if PREPRINT:
-        solve_preprint_homotopy(solver)
-    else:
-        solve_tau_homotopy(solver)
+    solver = nosnoc.OcpSolver(model, opts, get_solver_options())
+    solve_homotopy(solver, preprint)
 
     return solver, gd
 
@@ -116,6 +131,7 @@ def solve_tau_homotopy(solver, taus=TAUS, sigma_0_warm=1e-4):
         solver.set_param("p_global", (), tau)
         solver.solve()
         stats.append(dict(solver.dtp.solver.stats))
+    solver.tau_stats = stats
     return stats
 
 
@@ -138,6 +154,7 @@ def solve_preprint_homotopy(solver, tau_1=PREPRINT_TAU_1, sigma_1=1.25e-3, kappa
         solver.set_param("p_global", (), tau)
         solver.solve()
         stats.append(dict(solver.dtp.solver.stats))
+    solver.tau_stats = stats
     return stats
 
 

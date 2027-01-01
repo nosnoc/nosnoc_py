@@ -1,0 +1,39 @@
+\paragraph{Setup.}
+A planar rectangular peg of size $1 \times 2$ with unit mass is inserted into a hole formed by two octagons
+with apothem $1$, which leave a clearance of $0.05$ on each side, and a floor.
+The peg starts at $q_0 = (2, 3.3, -\pi/4)$ and has to reach $q_\mathrm{ref} = (2, -1, 0)$ at $T = 6$.
+The contacts are modelled with the smoothed growth distance of Dietz et al.\ with smoothing parameter $\tau$.
+The OCP minimizes $\int_0^T \|u\|^2 \,\mathrm{d}t + 10^4 \|x(T) - x_\mathrm{ref}\|^2$ subject to $\|u\| \leq 1.2$,
+where $u$ is a force for the CLS and a velocity for the PDS.
+The horizon is divided into $N = 40$ control stages with $N_\mathrm{FE} = 2$ finite elements each,
+i.e.\ $80$ finite elements with nominal length $h = 0.075$.
+All variants use Radau IIA collocation: without FESD with $n_s = 1$ and fixed step sizes,
+with FESD with $n_s = 2$, FE--FE cross complementarity and heuristic-mean step equilibration
+(FESD-J for the CLS).
+To assess robustness, each variant is solved from $8$ initial poses: the nominal pose and $7$ poses perturbed
+by offsets drawn uniformly from $[-0.5, 0.5] \times [-0.3, 0.3] \times [-0.4, 0.4]$.
+
+Two solution strategies are compared.
+\emph{IPOPT + preprint} solves a sequence of $5$ relaxed NLPs with IPOPT~3.14.19 and the linear solver MA27
+(tolerance $10^{-8}$), reducing the smoothing $\tau_1 = 2.5 \cdot 10^{-3}$, the Scholtes relaxation
+$\sigma_1 = 1.25 \cdot 10^{-3}$ and the initial barrier parameter $\mu_1 = 1$ simultaneously by the factors
+$0.5$, $0.5$ and $0.1$, warm starting primal and dual variables.
+\emph{CCOpt} solves the MPCC directly with CCOpt (MadNLP~0.10.1, MA27, tolerance $10^{-6}$),
+one solve for each $\tau \in \{10^{-2}, \dots, 10^{-6}\}$, warm starting the primal variables.
+Wall times include the problem construction and were measured in sequential runs on [machine].
+A run counts as successful if $\|q(T) - q_\mathrm{ref}\| < 10^{-2}$ and no penetration occurs.
+
+\paragraph{Results.}
+Table~\ref{tab:peg_in_hole_solver_comparison} summarizes the results.
+The PDS needs about $10\,\%$ fewer variables than the CLS and is solved $1.5$ to $3.5$ times faster
+with both strategies.
+Switching FESD on doubles the number of variables; it triples the CLS complementarity pairs, while for the PDS
+the FE--FE mode keeps their number unchanged.
+FESD increases the median wall time by a factor of about $2.4$ to $5.5$.
+IPOPT + preprint is $1.5$ to $3$ times faster than CCOpt and succeeds from all initial poses.
+CCOpt reaches smaller final errors for the CLS, because its homotopy ends at $\tau = 10^{-6}$ instead of
+$\tau \approx 1.6 \cdot 10^{-4}$. For the CLS with FESD, single finite elements shrink to almost zero length
+in three of the eight CCOpt runs (down to $h \approx 3 \cdot 10^{-7}$); one of these runs needs $1478\,$s and
+misses the target, which causes the large mean wall time.
+Note that the final error mainly reflects the trade-off of the terminal penalty against the control cost
+and not the integration accuracy, since every OCP is evaluated on its own discrete-time model.

@@ -41,6 +41,11 @@ class IntegralRKRepresentation(AbstractRKRepresentation):
     def __init__(self, n_s: int, rk_scheme: RKScheme):
         super().__init__(n_s, rk_scheme)
         self.B, self.C, self.D, self.tau_root, = self._generate_butcher_tableau_integral(n_s, rk_scheme)
+        # The Lagrange term is only evaluated at the stage points, so it has to be integrated with the
+        # interpolatory quadrature on the stage points alone, i.e., the RK weights b. B[1:] omits the weight
+        # B[0] of the left boundary point, which is nonzero for Radau IIA with n_s = 1 (B = [0.5, 0.5]),
+        # where it halved the Lagrange cost. Wherever B[0] = 0, both quadratures coincide.
+        self.b_quad = self._stage_quadrature_weights(self.tau_root[1:])
 
     @override
     def colloc_points(self):
@@ -65,7 +70,7 @@ class IntegralRKRepresentation(AbstractRKRepresentation):
                 x_kk += self.C[jj+1, ii+1]*x_jj
             dynamic.append(h*f_ii - x_kk)
             algebraic.append(g_ii)
-            q_end += self.B[ii+1]*h*q_ii
+            q_end += self.b_quad[ii]*h*q_ii
             x_end += self.D[ii+1]*x_ii
         return x_end, q_end, dynamic, algebraic
 
@@ -108,6 +113,18 @@ class IntegralRKRepresentation(AbstractRKRepresentation):
             pint = np.polyint(coeff)
             B[j] = np.polyval(pint, 1.0)
         return B.round(12), C.round(12), D.round(12), tau_root
+
+    @staticmethod
+    def _stage_quadrature_weights(points):
+        """Weights b_j = int_0^1 l_j(t) dt of the Lagrange polynomials l_j on the given stage points."""
+        b = np.zeros(len(points))
+        for j in range(len(points)):
+            coeff = np.array([1.0])
+            for r in range(len(points)):
+                if r != j:
+                    coeff = np.convolve(coeff, [1.0, -points[r]])/(points[j] - points[r])
+            b[j] = np.polyval(np.polyint(coeff), 1.0)
+        return b.round(12)
 
 
 class DifferentialRKRepresentation(AbstractRKRepresentation):

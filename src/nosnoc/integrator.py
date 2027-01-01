@@ -139,7 +139,7 @@ class FESDIntegratorPlugin(IntegratorPlugin):
         Collect the state trajectory of one CLS integration step, starting at time `t_start`.
 
         For every finite element both boundary states are reported, the post impact state
-        `x[ii,jj,0]` and the pre impact state `x[ii,jj,n_s+rbp]`. They belong to the same physical
+        `x[ii,jj,0]` and th«e pre impact state `x[ii,jj,n_s+rbp]`. They belong to the same physical
         time, therefore the finite element boundary times appear twice in the time grid, which makes
         the velocity jumps visible. The first finite element only contributes its right boundary if
         impacts at the beginning of a step are excluded, as there is no jump there.

@@ -1,0 +1,17 @@
+\begin{table}[t]
+\centering
+\caption{Planar peg-in-hole OCP with FESD, solved with IPOPT and the preprint homotopy: FE--FE compared to stage--stage cross complementarity. Iterations, wall time $\tilde t$, objective and final error are medians over the 8 initial poses, $\bar t$ is the mean wall time. Success means $\|q(T)-q_\mathrm{ref}\| < 10^{-2}$ without penetration.}
+\label{tab:peg_in_hole_cross_comp_comparison}
+\small
+\begin{tabular}{llrrrrlrrrrcrc}
+\toprule
+Model & FESD & $n_s$ & $N \times N_\mathrm{FE}$ & $n_w$ & $n_\mathrm{comp}$ & Cross comp. & Solves & Iter. & $\tilde t$ [s] & $\bar t$ [s] & Success & Objective & $\|q(T)-q_\mathrm{ref}\|$ \\
+\midrule
+CLS & on & 2 & $40 \times 2$ & 15319 & 720 & FE--FE & 5 & 886 & 21.8 & 25.5 & 8/8 & 0.281 & $2.40\cdot 10^{-4}$ \\
+CLS & on & 2 & $40 \times 2$ & 15319 & 1920 & stage--stage & 5 & 978 & 23.9 & 28.4 & 8/8 & 0.283 & $2.40\cdot 10^{-4}$ \\
+\addlinespace
+PDS & on & 2 & $40 \times 2$ & 13396 & 240 & FE--FE & 5 & 542 & 9.9 & 11.0 & 8/8 & 3.342 & $7.71\cdot 10^{-5}$ \\
+PDS & on & 2 & $40 \times 2$ & 13396 & 1908 & stage--stage & 5 & 533 & 10.1 & 11.5 & 8/8 & 3.352 & $7.77\cdot 10^{-5}$ \\
+\bottomrule
+\end{tabular}
+\end{table}
